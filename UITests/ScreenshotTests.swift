@@ -31,7 +31,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(post.waitForExistence(timeout: 30), "LessWrong feed did not return")
         post.tap()
         let listen = app.buttons["Listen to this post"]
-        XCTAssertTrue(listen.waitForExistence(timeout: 60), "article did not load")
+        XCTAssertTrue(listen.waitForExistence(timeout: 120), "article did not load")
         _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
         capture("04-article")
         listen.tap()

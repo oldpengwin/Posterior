@@ -254,7 +254,9 @@ struct PostDetailView: View {
                 rawHTML = post.contents?.html ?? ""
             }
 
-            let content = try HTMLProcessor.sanitizeAndExtract(rawHTML)
+            let content = try await Task.detached(priority: .userInitiated) {
+                try HTMLProcessor.sanitizeAndExtract(rawHTML)
+            }.value
             let readerDocument = ReaderDocument.post(post, content: content, forum: app.selectedForum)
             let page = try await app.storage.materializePage(for: readerDocument)
             document = readerDocument
