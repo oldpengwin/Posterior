@@ -8,7 +8,8 @@ final class ScreenshotTests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
         app.launch()
 
-        XCTAssertTrue(app.otherElements["homeScreen"].waitForExistence(timeout: 60), "home did not appear")
+        let home = app.descendants(matching: .any).matching(identifier: "homeScreen").firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 60), "home did not appear")
         let firstPost = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
         XCTAssertTrue(firstPost.waitForExistence(timeout: 60), "LessWrong feed did not load")
         capture("01-home-lesswrong")
@@ -36,11 +37,21 @@ final class ScreenshotTests: XCTestCase {
         capture("05-now-playing")
         app.buttons["Done"].tap()
 
-        app.tabBars.buttons["Library"].tap()
+        selectTab("Library", app: app)
         XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 15), "library did not appear")
         capture("06-library")
-        app.tabBars.buttons["You"].tap()
+        selectTab("You", app: app)
         capture("07-you")
+    }
+
+    @MainActor
+    private func selectTab(_ title: String, app: XCUIApplication) {
+        let tab = app.tabBars.buttons[title]
+        if tab.waitForExistence(timeout: 3) {
+            tab.tap()
+        } else {
+            app.buttons[title].firstMatch.tap()
+        }
     }
 
     @MainActor
