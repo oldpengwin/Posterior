@@ -1,0 +1,86 @@
+name: iOS Screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-screenshots
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$XCODE_APP" ]; then XCODE_APP=/Applications/Xcode.app; fi
+          echo "Using $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          rm -rf /tmp/xcodegen
+          unzip -q /tmp/xcodegen.zip -d /tmp
+          mkdir -p "$HOME/.local/xcodegen"
+          PREFIX="$HOME/.local/xcodegen" /tmp/xcodegen/install.sh
+          echo "$HOME/.local/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/xcodegen/bin/xcodegen" version
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Capture iPhone and iPad screenshots
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          capture() {
+            local label="$1"
+            local name="$2"
+            local udid
+            udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
+          target=sys.argv[1]
+          devices=json.load(sys.stdin)["devices"]
+          for runtime, items in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              for device in items:
+                  if device.get("isAvailable") and device.get("name") == target:
+                      print(device["udid"])
+                      raise SystemExit
+          raise SystemExit("no simulator: " + target)' "$name")
+            echo "$label simulator: $name ($udid)"
+            xcodebuild \
+              -project Posterior.xcodeproj \
+              -scheme PosteriorScreenshots \
+              -destination "platform=iOS Simulator,id=$udid" \
+              -derivedDataPath "build/DerivedData-$label" \
+              -resultBundlePath "build/Screens-$label.xcresult" \
+              -only-testing:PosteriorUITests/ScreenshotTests/testCaptureAppStoreScreenshots \
+              test
+            mkdir -p "build/attachments-$label"
+            xcrun xcresulttool export attachments \
+              --path "build/Screens-$label.xcresult" \
+              --output-path "build/attachments-$label"
+          }
+          capture iphone "iPhone 17 Pro Max"
+          capture ipad "iPad Pro 13-inch (M4)"
+
+      - name: Keep the screenshot attachments
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: posterior-app-store-screenshots
+          path: build/attachments-*
+          if-no-files-found: warn

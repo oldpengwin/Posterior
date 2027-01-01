@@ -91,3 +91,32 @@ targets:
         CODE_SIGN_STYLE: Automatic
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Posterior.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Posterior"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  PosteriorUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Posterior
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.oxfrost.posterior.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        DEVELOPMENT_TEAM: H7D7784WHB
+        CODE_SIGN_STYLE: Automatic
+        TEST_TARGET_NAME: Posterior
+
+schemes:
+  PosteriorScreenshots:
+    build:
+      targets:
+        Posterior: all
+        PosteriorUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - PosteriorUITests
