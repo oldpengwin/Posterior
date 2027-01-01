@@ -44,8 +44,6 @@ targets:
         buildPhase: resources
       - path: App/Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
-    info:
-      path: App/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.oxfrost.posterior
@@ -83,6 +81,7 @@ targets:
       - path: Tests
     dependencies:
       - target: Posterior
+      - package: ZIPFoundation
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.oxfrost.posterior.tests

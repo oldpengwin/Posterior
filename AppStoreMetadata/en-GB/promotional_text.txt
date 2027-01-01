@@ -1,0 +1,1 @@
+A private native reader for LessWrong, EA Forum, and Alignment Forum — offline saves, narration, RSVP, and a quiet reading bed. No developer server, no ads, no tracking.

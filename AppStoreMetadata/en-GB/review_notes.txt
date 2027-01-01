@@ -1,0 +1,11 @@
+Posterior is a client for public forums and the user's own accounts. No account is required to read: open the app and swipe between the LessWrong, EA Forum, and Alignment Forum sources from the top switcher. Every service is connected directly from the device; there is no developer server.
+
+Sign-in uses the user's existing LessWrong, EA Forum, or Alignment Forum account. The app sends the password only to that forum's HTTPS endpoint and stores only the returned session token in the iOS Keychain. The password is never stored. Accounts are separate per source.
+
+There are no in-app purchases, subscriptions, ads, analytics SDKs, crash-reporting SDKs, or tracking. The app uses the network only for the selected forum, its search endpoint, image hosts referenced by the content, and the EPUB file picker. Default content includes forums with user-generated posts and comments; the user chooses what to read, and the app does not host or publish content.
+
+Saved articles are visible in Library, with the chosen expiry window. Narration and reading noise use the documented audio background mode. The app requests no permissions beyond local notifications (for expiry reminders), which are optional.
+
+Support and privacy links are live:
+https://oldpengwin.github.io/Posterior/support.html
+https://oldpengwin.github.io/Posterior/privacy.html
