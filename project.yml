@@ -37,6 +37,9 @@ targets:
         buildPhase: resources
       - path: App/Resources/Fonts
         buildPhase: resources
+      - path: App/Resources/Noise
+        type: folder
+        buildPhase: resources
       - path: App/Resources/Assets.xcassets
         buildPhase: resources
       - path: App/Resources/PrivacyInfo.xcprivacy

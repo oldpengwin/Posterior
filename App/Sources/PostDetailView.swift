@@ -16,6 +16,9 @@ struct PostDetailView: View {
     @State private var webViewFailed = false
     @State private var isSaving = false
     @State private var showComments = false
+    @State private var showNarration = false
+    @State private var showRSVP = false
+    @State private var showNoise = false
     @State private var detailAlert: DetailAlert?
 
     var body: some View {
@@ -23,7 +26,7 @@ struct PostDetailView: View {
             if isLoading {
                 ProgressView("Opening post")
                     .font(.subheadline)
-                    .foregroundStyle(Color.lwTextSecondary)
+                    .foregroundStyle(theme.textSecondary)
             } else if let loadError {
                 ContentUnavailableView {
                     Label("Couldn’t open this post", systemImage: "doc.text")
@@ -52,14 +55,20 @@ struct PostDetailView: View {
                     pageURL: pageURL,
                     readAccessURL: app.storage.readerRoot,
                     requestID: pageRequestID,
+                    backgroundColor: theme.page,
                     onOpenURL: { openURL($0) },
                     onLoadFailed: { webViewFailed = true }
                 )
-                .background(Color.lwPage)
+                .background(theme.page)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.lwPage.ignoresSafeArea())
+        .background(theme.page.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if document != nil {
+                audioBar
+            }
+        }
         .navigationTitle(document?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -100,6 +109,23 @@ struct PostDetailView: View {
                 )
             }
         }
+        .fullScreenCover(isPresented: $showNarration) {
+            NavigationStack {
+                NarrationView()
+            }
+        }
+        .fullScreenCover(isPresented: $showRSVP) {
+            if let document {
+                NavigationStack {
+                    RSVPView(document: document)
+                }
+            }
+        }
+        .sheet(isPresented: $showNoise) {
+            NavigationStack {
+                NoiseSheet()
+            }
+        }
         .task(id: postID) {
             await load()
         }
@@ -119,6 +145,53 @@ struct PostDetailView: View {
 
     private var isSaved: Bool {
         savedArticle != nil
+    }
+
+    private var theme: ForumTheme {
+        document?.forum.theme ?? app.selectedForum.theme
+    }
+
+    private var audioBar: some View {
+        HStack(spacing: 0) {
+            Button {
+                guard let document else { return }
+                app.noise.stop()
+                app.narration.open(document: document, startPlaying: true)
+                showNarration = true
+            } label: {
+                Label("Listen", systemImage: "play.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .accessibilityLabel("Listen to this post")
+
+            Button {
+                if app.narration.isSpeaking {
+                    app.narration.pause()
+                }
+                showRSVP = true
+            } label: {
+                Label("RSVP", systemImage: "text.alignleft")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .accessibilityLabel("Read with RSVP")
+
+            Button {
+                showNoise = true
+            } label: {
+                Label("Noise", systemImage: "waveform")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .accessibilityLabel("Reading noise")
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(theme.primary)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(theme.paper)
+        .overlay(alignment: .top) {
+            Rectangle().fill(theme.hairline).frame(height: 0.5)
+        }
     }
 
     private func load() async {

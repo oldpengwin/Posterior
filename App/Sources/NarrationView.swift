@@ -9,18 +9,19 @@ struct NarrationView: View {
 
     var body: some View {
         @Bindable var narration = app.narration
+        let theme = narration.forum.theme
 
         VStack(spacing: 0) {
             if !narration.title.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(narration.title)
-                        .font(.lwDisplay(.headline, bold: true))
-                        .foregroundStyle(Color.lwTextPrimary)
+                        .font(theme.serifHeadings ? .lwDisplay(.headline, bold: true) : .system(.headline, weight: .bold))
+                        .foregroundStyle(theme.textPrimary)
                         .lineLimit(2)
                     if !narration.author.isEmpty {
                         Text(narration.author)
                             .font(.footnote)
-                            .foregroundStyle(Color.lwTextSecondary)
+                            .foregroundStyle(theme.textSecondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -34,12 +35,13 @@ struct NarrationView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .tint(theme.primary)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
             content(narration)
         }
-        .background(Color.lwPage.ignoresSafeArea())
+        .background(theme.page.ignoresSafeArea())
         .navigationTitle("Now Playing")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -79,24 +81,27 @@ struct NarrationView: View {
                     script: narration.script,
                     currentParagraphID: narration.currentParagraphID,
                     currentSentenceID: narration.currentSentenceID,
-                    currentWordRange: narration.currentWordRange
+                    currentWordRange: narration.currentWordRange,
+                    theme: narration.forum.theme
                 )
             case .focus:
-                NarrationFocusView(word: narration.currentWordText)
+                NarrationFocusView(word: narration.currentWordText, theme: narration.forum.theme)
             case .captions:
                 NarrationCaptionsView(
                     current: narration.currentSentenceText,
                     next: narration.nextSentenceText,
-                    currentWordRange: narration.currentWordRange
+                    currentWordRange: narration.currentWordRange,
+                    theme: narration.forum.theme
                 )
             }
         }
     }
 
     private func transport(_ narration: NarrationController) -> some View {
-        VStack(spacing: 10) {
+        let theme = narration.forum.theme
+        return VStack(spacing: 10) {
             ProgressView(value: max(0, min(1, narration.progress)), total: 1)
-                .tint(.lwMoss)
+                .tint(theme.primary)
                 .accessibilityLabel("Narration progress")
 
             HStack(spacing: 22) {
@@ -115,7 +120,7 @@ struct NarrationView: View {
                     Image(systemName: narration.isSpeaking ? "pause.fill" : "play.fill")
                         .font(.title2)
                         .frame(width: 64, height: 64)
-                        .background(Color.lwMoss)
+                        .background(theme.primary)
                         .foregroundStyle(.white)
                         .clipShape(Circle())
                 }
@@ -152,14 +157,14 @@ struct NarrationView: View {
                 }
                 .accessibilityLabel("Narration speed")
             }
-            .foregroundStyle(Color.lwTextPrimary)
+            .foregroundStyle(theme.textPrimary)
         }
         .padding(.horizontal, 24)
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(.bar)
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.lwHairline).frame(height: 0.5)
+            Rectangle().fill(theme.hairline).frame(height: 0.5)
         }
     }
 
@@ -173,6 +178,7 @@ private struct NarrationFollowView: View {
     let currentParagraphID: Int?
     let currentSentenceID: Int?
     let currentWordRange: NSRange?
+    let theme: ForumTheme
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -185,7 +191,8 @@ private struct NarrationFollowView: View {
                             NarrationParagraphText(
                                 paragraph: paragraph,
                                 currentSentenceID: currentSentenceID,
-                                currentWordRange: currentWordRange
+                                currentWordRange: currentWordRange,
+                                theme: theme
                             )
                             .id(paragraph.id)
                         }
@@ -214,11 +221,12 @@ private struct NarrationParagraphText: View {
     let paragraph: NarrationParagraph
     let currentSentenceID: Int?
     let currentWordRange: NSRange?
+    let theme: ForumTheme
 
     var body: some View {
         Text(attributedText)
             .font(.lwSerif(.body))
-            .foregroundStyle(Color.lwTextPrimary)
+            .foregroundStyle(theme.textPrimary)
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -242,8 +250,8 @@ private struct NarrationParagraphText: View {
 
         var result = AttributedString(String(paragraph.text[..<range.lowerBound]))
         var word = AttributedString(String(paragraph.text[range]))
-        word.backgroundColor = Color.lwHighlight
-        word.foregroundColor = Color.lwTextPrimary
+        word.backgroundColor = theme.highlight
+        word.foregroundColor = theme.textPrimary
         result.append(word)
         result.append(AttributedString(String(paragraph.text[range.upperBound...])))
         return result
@@ -252,13 +260,14 @@ private struct NarrationParagraphText: View {
 
 private struct NarrationFocusView: View {
     let word: String?
+    let theme: ForumTheme
 
     var body: some View {
         VStack {
             Spacer()
             Text(attributedWord)
-                .font(.lwDisplay(size: 64))
-                .foregroundStyle(Color.lwTextPrimary)
+                .font(theme.serifHeadings ? .lwDisplay(size: 64) : .system(size: 64, weight: .bold))
+                .foregroundStyle(theme.textPrimary)
                 .minimumScaleFactor(0.32)
                 .lineLimit(1)
                 .multilineTextAlignment(.center)
@@ -275,7 +284,7 @@ private struct NarrationFocusView: View {
         let focus = min(RSVP.optimalRecognitionOffset(for: word), max(0, characters.count - 1))
         var result = AttributedString(String(characters[..<focus]))
         var focused = AttributedString(String(characters[focus]))
-        focused.foregroundColor = Color.lwMoss
+        focused.foregroundColor = theme.primary
         result.append(focused)
         if focus + 1 < characters.count {
             result.append(AttributedString(String(characters[(focus + 1)...])))
@@ -288,14 +297,15 @@ private struct NarrationCaptionsView: View {
     let current: String?
     let next: String?
     let currentWordRange: NSRange?
+    let theme: ForumTheme
 
     var body: some View {
         VStack(alignment: .center, spacing: 18) {
             Spacer()
             if let current {
                 Text(attributedCurrent(current))
-                    .font(.lwSerif(.title2, weight: .semibold))
-                    .foregroundStyle(Color.lwTextPrimary)
+                    .font(theme.serifHeadings ? .lwSerif(.title2, weight: .semibold) : .system(.title2, weight: .bold))
+                    .foregroundStyle(theme.textPrimary)
                     .multilineTextAlignment(.center)
                     .lineLimit(4)
                     .minimumScaleFactor(0.75)
@@ -303,12 +313,12 @@ private struct NarrationCaptionsView: View {
             } else {
                 Text("Waiting for narration…")
                     .font(.lwSerif(.title3))
-                    .foregroundStyle(Color.lwTextSecondary)
+                    .foregroundStyle(theme.textSecondary)
             }
             if let next, !next.isEmpty {
                 Text(next)
                     .font(.lwSerif(.title3))
-                    .foregroundStyle(Color.lwTextSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
@@ -329,8 +339,8 @@ private struct NarrationCaptionsView: View {
         }
         var result = AttributedString(String(text[..<range.lowerBound]))
         var word = AttributedString(String(text[range]))
-        word.backgroundColor = Color.lwHighlight
-        word.foregroundColor = Color.lwTextPrimary
+        word.backgroundColor = theme.highlight
+        word.foregroundColor = theme.textPrimary
         result.append(word)
         result.append(AttributedString(String(text[range.upperBound...])))
         return result

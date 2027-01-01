@@ -14,6 +14,7 @@ final class AppEnvironment {
     let library: LibraryStore
     let drafts: DraftsStore
     let narration: NarrationController
+    let noise: NoiseController
 
     var selectedForum: Forum
     var currentUser: LWUser?
@@ -41,6 +42,7 @@ final class AppEnvironment {
         self.library = LibraryStore(storage: storage)
         self.drafts = DraftsStore(api: api, storage: storage, forum: forum)
         self.narration = NarrationController(settings: settings)
+        self.noise = NoiseController(settings: settings)
     }
 
     var isSignedIn: Bool {

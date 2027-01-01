@@ -43,6 +43,7 @@ final class NarrationController {
     var title = ""
     var author = ""
     var documentID: String?
+    var forum: Forum = .lessWrong
     var script: NarrationScript?
     var mode: ListeningMode = .follow
 
@@ -124,6 +125,7 @@ final class NarrationController {
         title = document.title
         author = document.author
         documentID = document.id
+        forum = document.forum
 
         var parts = [document.title]
         if !document.author.isEmpty {

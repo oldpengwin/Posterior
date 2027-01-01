@@ -55,13 +55,14 @@ struct CommentsView: View {
                     pageURL: pageURL,
                     readAccessURL: app.storage.readerRoot,
                     requestID: pageRequestID,
+                    backgroundColor: forum.theme.page,
                     onOpenURL: { openURL($0) },
                     onLoadFailed: { webViewFailed = true }
                 )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.lwPage.ignoresSafeArea())
+        .background(forum.theme.page.ignoresSafeArea())
         .navigationTitle("Comments")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

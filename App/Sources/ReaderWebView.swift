@@ -5,6 +5,7 @@ struct ReaderWebView: UIViewRepresentable {
     let pageURL: URL
     let readAccessURL: URL
     let requestID: UUID
+    let backgroundColor: Color
     let onOpenURL: (URL) -> Void
     let onLoadFailed: () -> Void
 
@@ -23,7 +24,7 @@ struct ReaderWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
-        webView.scrollView.backgroundColor = .lwPage
+        webView.scrollView.backgroundColor = UIColor(backgroundColor)
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.keyboardDismissMode = .onDrag
         webView.allowsBackForwardNavigationGestures = false
@@ -36,6 +37,7 @@ struct ReaderWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onOpenURL = onOpenURL
         context.coordinator.onLoadFailed = onLoadFailed
+        webView.scrollView.backgroundColor = UIColor(backgroundColor)
         if context.coordinator.requestID != requestID {
             context.coordinator.load(pageURL, requestID: requestID, in: webView, readAccessURL: readAccessURL)
         }

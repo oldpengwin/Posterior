@@ -122,6 +122,19 @@ struct YouView: View {
             .listRowBackground(Color.lwPaper)
 
             Section {
+                NavigationLink {
+                    NarrationSettingsView()
+                } label: {
+                    Label("Narration", systemImage: "waveform")
+                }
+            } header: {
+                Text("Listening")
+            } footer: {
+                Text("Choose the installed Apple voice and its reading speed and pitch.")
+            }
+            .listRowBackground(Color.lwPaper)
+
+            Section {
                 Link("Source Code", destination: URL(string: "https://github.com/oldpengwin/Posterior")!)
                 Text("Version 0.1.0")
                     .foregroundStyle(Color.lwTextSecondary)
