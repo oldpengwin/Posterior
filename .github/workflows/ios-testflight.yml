@@ -22,7 +22,7 @@ jobs:
     env:
       BUNDLE_ID: com.oxfrost.posterior
       APP_NAME: Posterior
-      BUILD_NAME: 0.1.0
+      BUILD_NAME: 1.0
       TEAM_ID: H7D7784WHB
     steps:
       - uses: actions/checkout@v4
