@@ -42,6 +42,7 @@ jobs:
         run: xcodegen generate
 
       - name: Capture iPhone and iPad screenshots
+        timeout-minutes: 35
         run: |
           set -euo pipefail
           mkdir -p build
@@ -68,6 +69,9 @@ jobs:
               -derivedDataPath "build/DerivedData-$label" \
               -resultBundlePath "build/Screens-$label.xcresult" \
               -only-testing:PosteriorUITests/ScreenshotTests/testCaptureAppStoreScreenshots \
+              -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 300 \
+              -maximum-test-execution-time-allowance 600 \
               test
             mkdir -p "build/attachments-$label"
             xcrun xcresulttool export attachments \
