@@ -104,6 +104,8 @@ struct LWPost: Codable, Hashable, Identifiable, Sendable {
     let pageUrl: String?
     let postedAt: Date?
     let modifiedAt: Date?
+    let frontpageDate: Date?
+    let curatedDate: Date?
     let baseScore: Double?
     let commentCount: Int?
     let wordCount: Int?
@@ -125,6 +127,8 @@ struct LWPost: Codable, Hashable, Identifiable, Sendable {
         case pageUrl
         case postedAt
         case modifiedAt
+        case frontpageDate
+        case curatedDate
         case baseScore
         case commentCount
         case wordCount

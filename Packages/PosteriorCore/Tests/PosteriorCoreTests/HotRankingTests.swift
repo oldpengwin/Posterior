@@ -40,6 +40,53 @@ final class HotRankingTests: XCTestCase {
         XCTAssertLessThan(negative, zero)
     }
 
+    func testCuratedBonusMatchesLessWrongRecalculateScore() {
+        let postedAt = now.addingTimeInterval(-10 * 3_600)
+        let expected = (110.0 / pow(12.0, 1.15) * 1_000_000).rounded() / 1_000_000
+        let score = HotRanking.score(
+            baseScore: 100,
+            postedAt: postedAt,
+            now: now,
+            curatedDate: now.addingTimeInterval(-9 * 3_600)
+        )
+        XCTAssertEqual(score, expected, accuracy: 0.000_001)
+        XCTAssertEqual(HotRanking.defaultCuratedBonus, 10)
+    }
+
+    func testFrontpageBonusIsZeroByDefaultAndDatesAreRequired() {
+        let postedAt = now.addingTimeInterval(-10 * 3_600)
+        let plain = HotRanking.score(baseScore: 100, postedAt: postedAt, now: now)
+        let frontpage = HotRanking.score(
+            baseScore: 100,
+            postedAt: postedAt,
+            now: now,
+            frontpageDate: now.addingTimeInterval(-9 * 3_600)
+        )
+        XCTAssertEqual(plain, frontpage)
+        XCTAssertEqual(HotRanking.defaultFrontpageBonus, 0)
+    }
+
+    func testRankedUsesCuratedBonusWhenPresent() {
+        struct Item {
+            let id: String
+            let base: Double
+            let curated: Date?
+        }
+        let date = now.addingTimeInterval(-3_600)
+        let items = [
+            Item(id: "plain", base: 101, curated: nil),
+            Item(id: "curated", base: 100, curated: now),
+        ]
+        let ranked = HotRanking.ranked(
+            items,
+            now: now,
+            baseScore: \.base,
+            postedAt: { _ in date },
+            curatedDate: \.curated
+        )
+        XCTAssertEqual(ranked.map(\.id), ["curated", "plain"])
+    }
+
     func testRankedSortsAndKeepsTieOrderDeterministic() {
         struct Item {
             let id: String

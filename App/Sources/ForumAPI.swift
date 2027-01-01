@@ -648,6 +648,8 @@ actor ForumAPI {
           pageUrl
           postedAt
           modifiedAt
+          frontpageDate
+          curatedDate
           baseScore
           commentCount
           wordCount
@@ -700,6 +702,8 @@ actor ForumAPI {
           pageUrl
           postedAt
           modifiedAt
+          frontpageDate
+          curatedDate
           baseScore
           commentCount
           wordCount
@@ -730,6 +734,8 @@ actor ForumAPI {
           pageUrl
           postedAt
           modifiedAt
+          frontpageDate
+          curatedDate
           baseScore
           commentCount
           wordCount

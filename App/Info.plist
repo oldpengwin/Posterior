@@ -34,6 +34,11 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.oxfrost.posterior.cleanup</string>
 	</array>
 	<key>UIAppFonts</key>
 	<array>

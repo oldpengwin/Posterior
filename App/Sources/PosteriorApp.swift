@@ -13,5 +13,8 @@ struct PosteriorApp: App {
                 .tint(app.selectedForum.theme.primary)
                 .task { await app.bootstrap() }
         }
+        .backgroundTask(.appRefresh("com.oxfrost.posterior.cleanup")) {
+            await AppEnvironment.shared.backgroundCleanup()
+        }
     }
 }

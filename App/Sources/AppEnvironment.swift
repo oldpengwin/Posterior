@@ -37,7 +37,7 @@ final class AppEnvironment {
         let api = ForumAPI(forum: forum)
         let storage = ReaderStorage()
         self.api = api
-        self.feed = FeedStore(api: api)
+        self.feed = FeedStore(api: api, storage: storage, forum: forum)
         self.storage = storage
         self.library = LibraryStore(storage: storage)
         self.drafts = DraftsStore(api: api, storage: storage, forum: forum)
@@ -49,6 +49,16 @@ final class AppEnvironment {
         currentUser != nil
     }
 
+    func backgroundCleanup() async {
+        do {
+            try await storage.prepare()
+        } catch {
+            // The next foreground launch reports a damaged reader asset set.
+        }
+        await library.load()
+        await library.pruneExpired()
+    }
+
     func selectForum(_ forum: Forum) async {
         guard forum != selectedForum, !isSwitchingForum else { return }
         isSwitchingForum = true
@@ -56,6 +66,7 @@ final class AppEnvironment {
 
         selectedForum = forum
         defaults.set(forum.rawValue, forKey: Keys.selectedForum)
+        feed.forum = forum
         feed.reset()
         currentUser = nil
         authError = nil
@@ -79,21 +90,21 @@ final class AppEnvironment {
                     } else {
                         try await api.forgetToken()
                         currentUser = nil
-                        clearCachedUser(forum: forum)
+                        clearCachedUser(forum)
                     }
                 } catch APIError.unauthorized {
                     try? await api.forgetToken()
                     currentUser = nil
-                    clearCachedUser(forum: forum)
+                    clearCachedUser(forum)
                 } catch APIError.forbidden {
                     currentUser = nil
-                    clearCachedUser(forum: forum)
+                    clearCachedUser(forum)
                 } catch {
                     // Keep the cached identity when the device is offline.
                 }
             } else {
                 currentUser = nil
-                clearCachedUser(forum: forum)
+                clearCachedUser(forum)
             }
         } catch {
             authError = APIError.keychain.userMessage

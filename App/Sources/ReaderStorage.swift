@@ -287,19 +287,19 @@ actor ReaderStorage {
 
     // MARK: - Feed cache
 
-    func saveFeedCache(mode: String, posts: [LWPost]) throws {
+    func saveFeedCache(mode: String, forum: Forum, posts: [LWPost]) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(posts)
         let compressed = try ReaderCompression.compress(data)
         try compressed.write(
-            to: cacheRoot.appendingPathComponent("feed-\(mode).lzma"),
+            to: cacheRoot.appendingPathComponent("feed-\(forum.rawValue)-\(mode).lzma"),
             options: .atomic
         )
     }
 
-    func loadFeedCache(mode: String) throws -> [LWPost]? {
-        let url = cacheRoot.appendingPathComponent("feed-\(mode).lzma")
+    func loadFeedCache(mode: String, forum: Forum) throws -> [LWPost]? {
+        let url = cacheRoot.appendingPathComponent("feed-\(forum.rawValue)-\(mode).lzma")
         guard fileManager.fileExists(atPath: url.path) else { return nil }
         let compressed = try Data(contentsOf: url)
         let data = try ReaderCompression.decompress(compressed)

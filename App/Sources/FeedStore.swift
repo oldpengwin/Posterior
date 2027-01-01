@@ -6,7 +6,9 @@ import Observation
 @Observable
 final class FeedStore {
     let api: ForumAPI
+    let storage: ReaderStorage
 
+    var forum: Forum
     var mode: FeedMode = .recommended
     var posts: [LWPost] = []
     var isLoading = false
@@ -16,8 +18,10 @@ final class FeedStore {
     private var loadedMode: FeedMode?
     private var generation = 0
 
-    init(api: ForumAPI) {
+    init(api: ForumAPI, storage: ReaderStorage, forum: Forum) {
         self.api = api
+        self.storage = storage
+        self.forum = forum
     }
 
     func loadIfNeeded() async {
@@ -62,7 +66,9 @@ final class FeedStore {
                     results,
                     now: now,
                     baseScore: { $0.baseScore ?? 0 },
-                    postedAt: { $0.postedAt ?? .distantPast }
+                    postedAt: { $0.postedAt ?? .distantPast },
+                    frontpageDate: { $0.frontpageDate },
+                    curatedDate: { $0.curatedDate }
                 )
             case .recent:
                 results.sort { ($0.postedAt ?? .distantPast) > ($1.postedAt ?? .distantPast) }
@@ -72,18 +78,36 @@ final class FeedStore {
             posts = results
             hasLoaded = true
             loadedMode = requestedMode
+            try? await storage.saveFeedCache(
+                mode: requestedMode.rawValue,
+                forum: forum,
+                posts: results
+            )
         } catch APIError.cancelled {
             // The picker replaced this request; a newer task owns the result.
         } catch let error as APIError {
             guard currentGeneration == generation, mode == requestedMode else { return }
-            errorMessage = error.userMessage
+            await loadCachedFeed(for: requestedMode, fallback: error.userMessage)
         } catch {
             guard currentGeneration == generation, mode == requestedMode else { return }
-            errorMessage = "Couldn’t load the feed. Try again."
+            await loadCachedFeed(for: requestedMode, fallback: "Couldn’t load the feed. Try again.")
         }
 
         if currentGeneration == generation {
             isLoading = false
+        }
+    }
+
+    private func loadCachedFeed(for requestedMode: FeedMode, fallback: String) async {
+        if let cached = try? await storage.loadFeedCache(mode: requestedMode.rawValue, forum: forum),
+           !cached.isEmpty {
+            posts = cached
+            hasLoaded = true
+            loadedMode = requestedMode
+            errorMessage = "Showing the saved feed. \(fallback)"
+        } else {
+            posts = []
+            errorMessage = fallback
         }
     }
 }
