@@ -6,6 +6,7 @@ enum ReaderNotificationError: Error, Sendable {
     case notAuthorized
 }
 
+@MainActor
 struct ReaderNotifications {
     private let center: UNUserNotificationCenter
 
