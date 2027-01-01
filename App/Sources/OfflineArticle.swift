@@ -30,6 +30,10 @@ struct OfflineArticle: Codable, Identifiable, Hashable, Sendable {
         forum ?? .lessWrong
     }
 
+    var sourceLabel: String {
+        kind == .epub ? "EPUB" : sourceForum.title
+    }
+
     var isPermanent: Bool {
         expiresAt == nil
     }

@@ -7,6 +7,7 @@ enum ReaderStorageError: Error, Sendable {
     case articleAlreadyExists
     case articleNotFound
     case corruptArticle(String)
+    case unsafePagePath
 
     var userMessage: String {
         switch self {
@@ -20,6 +21,8 @@ enum ReaderStorageError: Error, Sendable {
             return "That offline copy is no longer on this device."
         case .corruptArticle:
             return "An offline copy could not be read."
+        case .unsafePagePath:
+            return "That temporary reader page path is not valid."
         }
     }
 }
@@ -255,6 +258,8 @@ actor ReaderStorage {
             if fileManager.fileExists(atPath: page.path) {
                 try fileManager.removeItem(at: page)
             }
+        } else {
+            throw ReaderStorageError.unsafePagePath
         }
     }
 
@@ -318,22 +323,28 @@ actor ReaderStorage {
     // MARK: - Cleanup
 
     private func cleanupTransientFiles() throws {
-        if let pages = try? fileManager.contentsOfDirectory(at: pagesRoot, includingPropertiesForKeys: nil) {
-            for page in pages {
-                try? fileManager.removeItem(at: page)
-            }
+        let pages = try fileManager.contentsOfDirectory(
+            at: pagesRoot,
+            includingPropertiesForKeys: nil
+        )
+        for page in pages {
+            try fileManager.removeItem(at: page)
         }
-        if let staging = try? fileManager.contentsOfDirectory(at: stagingRoot, includingPropertiesForKeys: nil) {
-            for entry in staging {
-                try? fileManager.removeItem(at: entry)
-            }
+        let staging = try fileManager.contentsOfDirectory(
+            at: stagingRoot,
+            includingPropertiesForKeys: nil
+        )
+        for entry in staging {
+            try fileManager.removeItem(at: entry)
         }
-        if let offline = try? fileManager.contentsOfDirectory(at: offlineRoot, includingPropertiesForKeys: nil) {
-            for entry in offline {
-                let page = entry.appendingPathComponent("index.html")
-                if fileManager.fileExists(atPath: page.path) {
-                    try? fileManager.removeItem(at: page)
-                }
+        let offline = try fileManager.contentsOfDirectory(
+            at: offlineRoot,
+            includingPropertiesForKeys: nil
+        )
+        for entry in offline {
+            let page = entry.appendingPathComponent("index.html")
+            if fileManager.fileExists(atPath: page.path) {
+                try fileManager.removeItem(at: page)
             }
         }
     }

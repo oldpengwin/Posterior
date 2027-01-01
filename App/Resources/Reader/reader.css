@@ -130,6 +130,17 @@ body {
 .post-body > :first-child { margin-top: 0; }
 .post-body > :last-child { margin-bottom: 0; }
 
+/* Imported EPUB chapters keep the reader theme; the book's own stylesheet is
+   never loaded. The mild rule marks chapter boundaries without a page chrome. */
+.epub-chapter + .epub-chapter {
+  margin-top: 2.6em;
+  padding-top: 1.1em;
+  border-top: 1px solid var(--line);
+}
+
+.epub-chapter > :first-child { margin-top: 0; }
+.epub-chapter > :last-child { margin-bottom: 0; }
+
 h1, h2, h3, h4, h5, h6 {
   font-family: "ETBook", ui-serif, "New York", "Iowan Old Style", Palatino, Georgia, serif;
   font-weight: 400;

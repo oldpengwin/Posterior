@@ -73,7 +73,7 @@ struct PostDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if document != nil {
+                if let document, document.kind == .post {
                     if isSaving {
                         ProgressView()
                             .controlSize(.small)
@@ -84,7 +84,7 @@ struct PostDetailView: View {
                         save: { retention in Task { await save(retention: retention) } },
                         renew: { retention in Task { await renew(retention: retention) } }
                     )
-                    if let shareURL = document.flatMap({ $0.sourceURL }).flatMap(URL.init(string:)) {
+                    if let shareURL = document.sourceURL.flatMap(URL.init(string:)) {
                         ShareLink(item: shareURL) {
                             Image(systemName: "square.and.arrow.up")
                         }
@@ -128,6 +128,17 @@ struct PostDetailView: View {
         }
         .task(id: postID) {
             await load()
+        }
+        .onDisappear {
+            if let pageURL {
+                Task { @MainActor in
+                    do {
+                        try await app.storage.removePage(at: pageURL)
+                    } catch {
+                        app.library.notePageCleanupFailure()
+                    }
+                }
+            }
         }
         .alert(item: $detailAlert) { alert in
             Alert(
@@ -195,6 +206,17 @@ struct PostDetailView: View {
     }
 
     private func load() async {
+        if let previousPage = pageURL {
+            do {
+                try await app.storage.removePage(at: previousPage)
+            } catch {
+                detailAlert = DetailAlert(
+                    title: "Couldn’t clean up the reader page",
+                    message: "A previous temporary reader page could not be removed."
+                )
+            }
+        }
+
         isLoading = true
         loadError = nil
         webViewFailed = false
@@ -203,10 +225,13 @@ struct PostDetailView: View {
 
         do {
             if let saved = savedArticle {
-                if saved.sourceForum != app.selectedForum {
+                if saved.kind == .post, saved.sourceForum != app.selectedForum {
                     await app.selectForum(saved.sourceForum)
                 }
-                let stored = try await app.library.document(for: saved)
+                let stored = try await app.library.document(
+                    for: saved,
+                    forum: saved.kind == .epub ? app.selectedForum : nil
+                )
                 let page = try await app.storage.materializePage(for: stored)
                 document = stored
                 pageURL = page

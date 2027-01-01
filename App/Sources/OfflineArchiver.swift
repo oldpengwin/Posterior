@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import PosteriorCore
 
 struct ArchiveOutcome: Sendable {
@@ -8,14 +11,18 @@ struct ArchiveOutcome: Sendable {
 
 enum OfflineArchiverError: Error, Sendable {
     case alreadyArchived
+    case unsupportedDocument
+}
+
+/// Shared image policy for post downloads and EPUB imports.
+enum OfflineMediaLimits {
+    static let maxImages = 24
+    static let maxImageBytes = 12 * 1024 * 1024
+    static let maxTotalImageBytes = 48 * 1024 * 1024
+    static let maxPixel = 1_600
 }
 
 actor OfflineArchiver {
-    private static let maxImages = 24
-    private static let maxImageBytes = 12 * 1024 * 1024
-    private static let maxTotalImageBytes = 48 * 1024 * 1024
-    private static let maxPixel = 1_600
-
     private let storage: ReaderStorage
     private let session: URLSession
 
@@ -37,6 +44,7 @@ actor OfflineArchiver {
         now: Date = Date()
     ) async throws -> ArchiveOutcome {
         guard document.archiveID == nil else { throw OfflineArchiverError.alreadyArchived }
+        guard document.kind == .post else { throw OfflineArchiverError.unsupportedDocument }
 
         try Task.checkCancellation()
         let content = try HTMLProcessor.sanitizeAndExtract(document.bodyHTML)
@@ -47,15 +55,68 @@ actor OfflineArchiver {
             in: content.html,
             replacements: images.replacements
         )
+        return try await persist(
+            document: document,
+            content: content,
+            rewrittenHTML: rewritten,
+            images: images.saved,
+            degradedImageCount: max(0, urls.count - images.replacements.count),
+            retention: retention,
+            now: now
+        )
+    }
 
+    /// Books never use the network. Their images were read from the EPUB and
+    /// are written through the same archive path as downloaded post images.
+    func archive(imported book: EPUBImport, now: Date = Date()) async throws -> ArchiveOutcome {
+        guard book.document.archiveID == nil else { throw OfflineArchiverError.alreadyArchived }
+        guard book.document.kind == .epub else { throw OfflineArchiverError.unsupportedDocument }
+
+        try Task.checkCancellation()
+        let content = ArticleContent(
+            html: book.document.bodyHTML,
+            plainText: book.document.plainText
+        )
+        let urls = try HTMLProcessor.imageURLs(in: content.html)
+        let images = processEmbeddedImages(book.images)
+        let rewritten = try HTMLProcessor.rewriteImages(
+            in: content.html,
+            replacements: images.replacements
+        )
+        return try await persist(
+            document: book.document,
+            content: content,
+            rewrittenHTML: rewritten,
+            images: images.saved,
+            degradedImageCount: max(0, urls.count - images.replacements.count),
+            retention: nil,
+            now: now
+        )
+    }
+
+    private func persist(
+        document: ReaderDocument,
+        content: ArticleContent,
+        rewrittenHTML: String,
+        images: [SavedImage],
+        degradedImageCount: Int,
+        retention: RetentionPeriod?,
+        now: Date
+    ) async throws -> ArchiveOutcome {
         let words = content.plainText.split(whereSeparator: \.isWhitespace).count
         let minutes = max(1, Int(ceil(Double(words) / 238.0)))
-        let savedAt = now
-        let expiresAt: Date? = document.kind == .post
-            ? retention.expiresAt(savedAt: savedAt)
-            : nil
 
-        var meta = OfflineArticle(
+        let expiresAt: Date?
+        if document.kind == .post {
+            guard let retention else {
+                throw OfflineArchiverError.unsupportedDocument
+            }
+            expiresAt = retention.expiresAt(savedAt: now)
+        } else {
+            expiresAt = nil
+        }
+
+        let meta = OfflineArticle(
             id: document.id,
             forum: document.forum,
             title: document.title,
@@ -63,25 +124,24 @@ actor OfflineArchiver {
             authorURL: document.authorURL,
             sourceURL: document.sourceURL ?? "",
             postedAt: document.postedAt,
-            savedAt: savedAt,
+            savedAt: now,
             expiresAt: expiresAt,
             wordCount: words,
             readTimeMinutes: minutes,
             scoreText: document.scoreText,
             byteCount: 0,
-            imageCount: images.saved.count,
-            degradedImageCount: urls.count - images.replacements.count,
+            imageCount: images.count,
+            degradedImageCount: max(0, degradedImageCount),
             kind: document.kind,
             originalPostID: document.id,
             coverImageName: nil
         )
-        meta.byteCount = 0
 
         let stored = try await storage.writeArticle(
             meta: meta,
-            html: rewritten,
+            html: rewrittenHTML,
             plainText: content.plainText,
-            images: images.saved
+            images: images
         )
         return ArchiveOutcome(article: stored)
     }
@@ -93,12 +153,14 @@ actor OfflineArchiver {
 
     private func downloadImages(_ urls: [URL]) async -> ImageBatch {
         var saved: [SavedImage] = []
+        var savedNames: Set<String> = []
         var replacements: [String: String] = [:]
         var downloadedBytes = 0
 
         for url in urls {
             if Task.isCancelled { break }
-            if saved.count >= Self.maxImages || downloadedBytes >= Self.maxTotalImageBytes {
+            if saved.count >= OfflineMediaLimits.maxImages
+                || downloadedBytes >= OfflineMediaLimits.maxTotalImageBytes {
                 continue
             }
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
@@ -112,18 +174,17 @@ actor OfflineArchiver {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse,
                       http.statusCode == 200,
-                      data.count <= Self.maxImageBytes else {
+                      data.count <= OfflineMediaLimits.maxImageBytes else {
                     continue
                 }
                 downloadedBytes += data.count
-                if downloadedBytes > Self.maxTotalImageBytes { continue }
+                if downloadedBytes > OfflineMediaLimits.maxTotalImageBytes { continue }
 
-                let processed = try ImageProcessor.downscale(data, maxPixel: Self.maxPixel)
-                let digest = SHA256.hash(data: processed.data)
-                let hash = digest.map { String(format: "%02x", $0) }.joined()
-                let name = "img-\(hash).\(processed.fileExtension)"
-                saved.append(SavedImage(name: name, data: processed.data))
-                replacements[url.absoluteString] = "assets/\(name)"
+                let image = try makeSavedImage(from: data)
+                if savedNames.insert(image.name).inserted {
+                    saved.append(image)
+                }
+                replacements[url.absoluteString] = "assets/\(image.name)"
             } catch is CancellationError {
                 break
             } catch {
@@ -134,5 +195,48 @@ actor OfflineArchiver {
         }
 
         return ImageBatch(saved: saved, replacements: replacements)
+    }
+
+    private func processEmbeddedImages(_ images: [String: Data]) -> ImageBatch {
+        var saved: [SavedImage] = []
+        var savedNames: Set<String> = []
+        var replacements: [String: String] = [:]
+        var savedBytes = 0
+
+        for (reference, data) in images.sorted(by: { $0.key < $1.key }) {
+            if Task.isCancelled { break }
+            guard saved.count < OfflineMediaLimits.maxImages,
+                  data.count <= OfflineMediaLimits.maxImageBytes,
+                  data.count <= OfflineMediaLimits.maxTotalImageBytes - savedBytes else {
+                continue
+            }
+
+            do {
+                let image = try makeSavedImage(from: data)
+                if savedNames.insert(image.name).inserted {
+                    savedBytes += data.count
+                    saved.append(image)
+                }
+                replacements[reference] = "assets/\(image.name)"
+            } catch {
+                // The marker then becomes the visible unavailable-image text
+                // and the degraded count reports the omission.
+                continue
+            }
+        }
+        return ImageBatch(saved: saved, replacements: replacements)
+    }
+
+    private func makeSavedImage(from data: Data) throws -> SavedImage {
+        let processed = try ImageProcessor.downscale(
+            data,
+            maxPixel: OfflineMediaLimits.maxPixel
+        )
+        let digest = SHA256.hash(data: processed.data)
+        let hash = digest.map { String(format: "%02x", $0) }.joined()
+        return SavedImage(
+            name: "img-\(hash).\(processed.fileExtension)",
+            data: processed.data
+        )
     }
 }

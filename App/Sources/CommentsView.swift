@@ -75,12 +75,25 @@ struct CommentsView: View {
         }
         .onDisappear {
             if let pageURL {
-                Task { try? await app.storage.removePage(at: pageURL) }
+                Task { @MainActor in
+                    do {
+                        try await app.storage.removePage(at: pageURL)
+                    } catch {
+                        app.library.notePageCleanupFailure()
+                    }
+                }
             }
         }
     }
 
     private func load() async {
+        if let previousPage = pageURL {
+            do {
+                try await app.storage.removePage(at: previousPage)
+            } catch {
+                app.library.notePageCleanupFailure()
+            }
+        }
         isLoading = true
         errorMessage = nil
         isEmpty = false

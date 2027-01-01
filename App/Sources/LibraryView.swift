@@ -1,5 +1,6 @@
 import PosteriorCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 private enum LibrarySection: String, CaseIterable, Identifiable {
     case offline
@@ -19,6 +20,8 @@ struct LibraryView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var section: LibrarySection = .offline
     @State private var renewTarget: OfflineArticle?
+    @State private var isShowingImporter = false
+    @State private var importAlert: LibraryImportAlert?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,6 +74,37 @@ struct LibraryView: View {
         } message: { _ in
             Text("Choose how long to keep this offline copy. The countdown starts again now.")
         }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if section == .offline {
+                    if app.library.isImporting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel("Importing EPUB")
+                    } else {
+                        Button {
+                            isShowingImporter = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Import EPUB")
+                    }
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $isShowingImporter,
+            allowedContentTypes: [.epub]
+        ) { result in
+            handleImport(result)
+        }
+        .alert(item: $importAlert) { alert in
+            Alert(
+                title: Text(alert.title),
+                message: Text(alert.message),
+                dismissButton: .default(Text("OK"))
+            )
+        }
     }
 
     @ViewBuilder
@@ -89,13 +123,19 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if app.library.articles.isEmpty {
             ContentUnavailableView {
-                Label("No saved posts", systemImage: "bookmark")
+                Label("No saved items", systemImage: "bookmark")
             } description: {
                 Text(
                     app.library.errorMessage
-                        ?? "Tap the bookmark on a post to save it for 3, 7, or 30 days. Expired copies leave this device."
+                        ?? "Save a post for 3, 7, or 30 days, or import a DRM-free EPUB. Imported books stay on this device until you remove them."
                 )
             } actions: {
+                Button("Import EPUB") {
+                    isShowingImporter = true
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(app.library.isImporting)
+
                 if app.library.errorMessage != nil {
                     Button("Try Again") {
                         Task { await app.library.load() }
@@ -154,7 +194,7 @@ struct LibraryView: View {
                 } header: {
                     Text("Saved offline")
                 } footer: {
-                    Text("Offline copies leave this device when the period you chose ends.")
+                    Text("Saved posts leave when their period ends. Imported EPUBs stay until you remove them.")
                 }
                 .listRowBackground(Color.lwPaper)
             }
@@ -167,6 +207,53 @@ struct LibraryView: View {
             }
         }
     }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            guard !isCancellation(error) else { return }
+            importAlert = LibraryImportAlert(
+                title: "Couldn’t import EPUB",
+                message: "The file picker couldn’t provide that book. Try choosing it again."
+            )
+        case .success(let url):
+            Task { @MainActor in
+                let imported = await app.library.importEPUB(
+                    from: url,
+                    forum: app.selectedForum
+                )
+                if imported {
+                    section = .offline
+                    if let warning = app.library.saveWarning {
+                        importAlert = LibraryImportAlert(
+                            title: "EPUB imported",
+                            message: warning
+                        )
+                    }
+                } else {
+                    let message = app.library.errorMessage
+                        ?? "The book couldn’t be saved."
+                    app.library.clearError()
+                    importAlert = LibraryImportAlert(
+                        title: "Couldn’t import EPUB",
+                        message: message
+                    )
+                }
+            }
+        }
+    }
+
+    private func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError
+    }
+}
+
+private struct LibraryImportAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
 }
 
 private struct OfflineArticleRow: View {
@@ -185,7 +272,7 @@ private struct OfflineArticleRow: View {
                 .foregroundStyle(Color.lwTextPrimary)
                 .lineLimit(2)
 
-            Text("\(article.sourceForum.title)  ·  \(article.author)  ·  \(article.sizeText)")
+            Text("\(article.sourceLabel)  ·  \(article.author)  ·  \(article.sizeText)")
                 .font(.footnote)
                 .foregroundStyle(Color.lwTextSecondary)
                 .lineLimit(1)

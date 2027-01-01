@@ -9,10 +9,13 @@ struct ArticleContent: Sendable, Equatable {
 enum HTMLProcessorError: Error, Sendable {
     case missingBody
     case invalidHTML
+    case tooManyImageElements(maxCount: Int)
+    case tooManyElements(maxCount: Int)
 }
 
 enum HTMLProcessor {
     static let baseURL = URL(string: "https://www.lesswrong.com")!
+    static let importedImageHost = "epub.posterior.invalid"
     private static let allowedLinkSchemes: Set<String> = ["http", "https", "mailto"]
     private static let allowedImageSchemes: Set<String> = ["http", "https"]
     private static let blockTags: Set<String> = [
@@ -33,6 +36,79 @@ enum HTMLProcessor {
 
     static func sanitize(_ html: String) throws -> String {
         try sanitizeAndExtract(html).html
+    }
+
+    /// Imported books are already local files. Their images are identified by a
+    /// private, never-fetched URL until the archiver replaces them with assets.
+    static func importedImageMarker(index: Int) -> String {
+        "https://\(importedImageHost)/image/\(index)"
+    }
+
+    /// Parses and sanitizes an EPUB chapter once, assigning markers through
+    /// `markerForImage` as image references are encountered. SVG wrappers are
+    /// converted to ordinary images so the reader theme can display them.
+    static func prepareEPUBChapter(
+        _ html: String,
+        maxImageElements: Int,
+        maxElements: Int,
+        markerForImage: (String) throws -> String
+    ) throws -> ArticleContent {
+        try enforceElementLimit(html, maxCount: maxElements)
+        try enforceImageElementLimit(html, maxCount: maxImageElements)
+
+        let dirty: Document
+        do {
+            dirty = try SwiftSoup.parse(html, baseURL.absoluteString)
+        } catch {
+            throw HTMLProcessorError.invalidHTML
+        }
+        guard let body = dirty.body() else { throw HTMLProcessorError.missingBody }
+        try enforceImageElementLimit(in: body, maxCount: maxImageElements)
+
+        var markersBySource: [String: String] = [:]
+        func marker(for source: String) throws -> String {
+            if let existing = markersBySource[source] {
+                return existing
+            }
+            let marker = try markerForImage(source)
+            markersBySource[source] = marker
+            return marker
+        }
+
+        for image in try body.select("img[src]") {
+            let source = try image.attr("src").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !source.isEmpty else { continue }
+            let marker = try marker(for: source)
+            try image.attr("src", marker)
+            try image.removeAttr("srcset")
+            try image.removeAttr("sizes")
+        }
+
+        for image in try body.select("svg image") {
+            let source = try importedSVGImageSource(image)
+            guard !source.isEmpty else { continue }
+            let marker = try marker(for: source)
+            let replacement = try Element(Tag.valueOf("img"), "")
+            try replacement.attr("src", marker)
+            for name in ["alt", "title", "width", "height"] {
+                let value = try image.attr(name)
+                if !value.isEmpty {
+                    try replacement.attr(name, value)
+                }
+            }
+            if (try replacement.attr("alt")).isEmpty {
+                try replacement.attr("alt", "")
+            }
+            try image.replaceWith(replacement)
+        }
+
+        let clean = try cleaned(dirty, preserveRelativeLinks: true)
+        guard let cleanBody = clean.body() else { throw HTMLProcessorError.missingBody }
+        try normalizeImportedLinks(in: cleanBody)
+        try normalizeImportedImages(in: cleanBody)
+        let safeHTML = try cleanBody.html()
+        let plainText = try extractPlainText(from: cleanBody)
+        return ArticleContent(html: safeHTML, plainText: plainText)
     }
 
     static func imageURLs(in html: String) throws -> [URL] {
@@ -70,9 +146,7 @@ enum HTMLProcessor {
                 try image.attr("loading", "lazy")
                 try image.attr("decoding", "async")
             } else {
-                let alt = try image.attr("alt").trimmingCharacters(in: .whitespacesAndNewlines)
-                let marker = alt.isEmpty ? "[Image unavailable]" : "[Image unavailable: \(alt)]"
-                try image.replaceWith(TextNode(marker, baseURL.absoluteString))
+                try replaceImageWithUnavailableMarker(image)
             }
         }
         guard let body = document.body() else { throw HTMLProcessorError.missingBody }
@@ -114,19 +188,77 @@ enum HTMLProcessor {
 
     // MARK: - Cleaning
 
-    private static func cleaned(_ html: String) throws -> Document {
+    private static func enforceElementLimit(_ html: String, maxCount: Int) throws {
+        guard maxCount >= 0 else {
+            throw HTMLProcessorError.tooManyElements(maxCount: maxCount)
+        }
+        var count = 0
+        var searchStart = html.startIndex
+        while let range = html.range(
+            of: "<",
+            options: [],
+            range: searchStart..<html.endIndex
+        ) {
+            count += 1
+            if count > maxCount {
+                throw HTMLProcessorError.tooManyElements(maxCount: maxCount)
+            }
+            searchStart = range.upperBound
+        }
+    }
+
+    private static func enforceImageElementLimit(_ html: String, maxCount: Int) throws {
+        guard maxCount >= 0 else {
+            throw HTMLProcessorError.tooManyImageElements(maxCount: maxCount)
+        }
+        var count = 0
+        for tag in ["<img", "<image"] {
+            var searchStart = html.startIndex
+            while let range = html.range(
+                of: tag,
+                options: .caseInsensitive,
+                range: searchStart..<html.endIndex
+            ) {
+                count += 1
+                if count > maxCount {
+                    throw HTMLProcessorError.tooManyImageElements(maxCount: maxCount)
+                }
+                searchStart = range.upperBound
+            }
+        }
+    }
+
+    private static func enforceImageElementLimit(in body: Element, maxCount: Int) throws {
+        let images = try body.select("img").size()
+        let svgImages = try body.select("svg image").size()
+        if images + svgImages > maxCount {
+            throw HTMLProcessorError.tooManyImageElements(maxCount: maxCount)
+        }
+    }
+
+    private static func cleaned(
+        _ html: String,
+        preserveRelativeLinks: Bool = false
+    ) throws -> Document {
         let dirty: Document
         do {
             dirty = try SwiftSoup.parse(html, baseURL.absoluteString)
         } catch {
             throw HTMLProcessorError.invalidHTML
         }
-        let whitelist = try makeWhitelist()
+        return try cleaned(dirty, preserveRelativeLinks: preserveRelativeLinks)
+    }
+
+    private static func cleaned(
+        _ dirty: Document,
+        preserveRelativeLinks: Bool
+    ) throws -> Document {
+        let whitelist = try makeWhitelist(preserveRelativeLinks: preserveRelativeLinks)
         let cleaner = Cleaner(headWhitelist: nil, bodyWhitelist: whitelist)
         return try cleaner.clean(dirty)
     }
 
-    private static func makeWhitelist() throws -> Whitelist {
+    private static func makeWhitelist(preserveRelativeLinks: Bool) throws -> Whitelist {
         let whitelist = Whitelist.none()
         try whitelist.addTags(
             "a", "abbr", "aside", "b", "blockquote", "br", "caption", "cite",
@@ -156,7 +288,7 @@ enum HTMLProcessor {
         try whitelist.addProtocols("img", "src", "http", "https")
         try whitelist.addProtocols("blockquote", "cite", "http", "https")
         try whitelist.addProtocols("q", "cite", "http", "https")
-        whitelist.preserveRelativeLinks(false)
+        whitelist.preserveRelativeLinks(preserveRelativeLinks)
         return whitelist
     }
 
@@ -182,9 +314,7 @@ enum HTMLProcessor {
             guard let resolved = URL(string: source, relativeTo: baseURL)?.absoluteURL,
                   let scheme = resolved.scheme?.lowercased(),
                   allowedImageSchemes.contains(scheme) else {
-                let alt = try image.attr("alt").trimmingCharacters(in: .whitespacesAndNewlines)
-                let marker = alt.isEmpty ? "[Image unavailable]" : "[Image unavailable: \(alt)]"
-                try image.replaceWith(TextNode(marker, baseURL.absoluteString))
+                try replaceImageWithUnavailableMarker(image)
                 continue
             }
             try image.attr("src", resolved.absoluteString)
@@ -193,6 +323,49 @@ enum HTMLProcessor {
             try image.removeAttr("srcset")
             try image.removeAttr("sizes")
         }
+    }
+
+    private static func normalizeImportedLinks(in body: Element) throws {
+        for anchor in try body.select("a[href]") {
+            let href = try anchor.attr("href")
+            if href.hasPrefix("#") { continue }
+            guard let url = URL(string: href),
+                  let scheme = url.scheme?.lowercased(),
+                  allowedLinkSchemes.contains(scheme) else {
+                try anchor.removeAttr("href")
+                continue
+            }
+            try anchor.attr("href", url.absoluteString)
+        }
+    }
+
+    private static func normalizeImportedImages(in body: Element) throws {
+        for image in try body.select("img") {
+            let source = try image.attr("src")
+            guard let url = URL(string: source),
+                  url.scheme?.lowercased() == "https",
+                  url.host?.lowercased() == importedImageHost else {
+                try replaceImageWithUnavailableMarker(image)
+                continue
+            }
+            try image.attr("src", url.absoluteString)
+            try image.attr("loading", "lazy")
+            try image.attr("decoding", "async")
+            try image.removeAttr("srcset")
+            try image.removeAttr("sizes")
+        }
+    }
+
+    private static func importedSVGImageSource(_ image: Element) throws -> String {
+        let xlink = try image.attr("xlink:href").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !xlink.isEmpty { return xlink }
+        return try image.attr("href").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func replaceImageWithUnavailableMarker(_ image: Element) throws {
+        let alt = try image.attr("alt").trimmingCharacters(in: .whitespacesAndNewlines)
+        let marker = alt.isEmpty ? "[Image unavailable]" : "[Image unavailable: \(alt)]"
+        try image.replaceWith(TextNode(marker, baseURL.absoluteString))
     }
 
     // MARK: - Text

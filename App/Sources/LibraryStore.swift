@@ -10,16 +10,20 @@ final class LibraryStore {
     var articles: [OfflineArticle] = []
     var isLoaded = false
     var isLoading = false
+    var isImporting = false
     var errorMessage: String?
     var saveWarning: String?
     var notificationsDenied = false
 
     private let archiver: OfflineArchiver
+    private let importer: EPUBImporter
     private let notifications: ReaderNotifications
+    @ObservationIgnored private var mutationRevision = 0
 
     init(storage: ReaderStorage, notifications: ReaderNotifications = ReaderNotifications()) {
         self.storage = storage
         self.archiver = OfflineArchiver(storage: storage)
+        self.importer = EPUBImporter()
         self.notifications = notifications
     }
 
@@ -36,9 +40,24 @@ final class LibraryStore {
         isLoading = true
         defer { isLoading = false }
         do {
-            articles = try await storage.listArticles()
-            isLoaded = true
-            await pruneExpired()
+            var applied = false
+            for _ in 0..<4 {
+                let revision = mutationRevision
+                let fetched = try await storage.listArticles()
+                guard revision == mutationRevision else { continue }
+                articles = fetched
+                isLoaded = true
+                applied = true
+                break
+            }
+            if applied {
+                await pruneExpired()
+            } else {
+                // Concurrent mutations kept invalidating the snapshot. Keep
+                // the in-memory state that already includes them; the next
+                // refresh will reconcile from disk.
+                isLoaded = true
+            }
         } catch {
             errorMessage = message(for: error)
         }
@@ -65,6 +84,7 @@ final class LibraryStore {
             articles.removeAll { $0.id == outcome.article.id }
             articles.append(outcome.article)
             sortArticles()
+            mutationRevision &+= 1
 
             var warnings: [String] = []
             if outcome.article.degradedImageCount > 0 {
@@ -93,6 +113,51 @@ final class LibraryStore {
         }
     }
 
+    /// Imports a DRM-free reflowable EPUB as a permanent book. No notification
+    /// permission or retention countdown is involved.
+    @discardableResult
+    func importEPUB(
+        from fileURL: URL,
+        forum: Forum = .lessWrong,
+        now: Date = Date()
+    ) async -> Bool {
+        guard !isImporting else { return false }
+        isImporting = true
+        defer { isImporting = false }
+
+        saveWarning = nil
+        errorMessage = nil
+
+        do {
+            let imported = try await importer.load(from: fileURL, forum: forum)
+            try Task.checkCancellation()
+            let outcome = try await archiver.archive(imported: imported, now: now)
+            articles.removeAll { $0.id == outcome.article.id }
+            articles.append(outcome.article)
+            sortArticles()
+            mutationRevision &+= 1
+
+            if outcome.article.degradedImageCount > 0 {
+                let count = outcome.article.degradedImageCount
+                saveWarning = count == 1
+                    ? "1 image could not be stored offline."
+                    : "\(count) images could not be stored offline."
+            }
+            return true
+        } catch {
+            errorMessage = message(for: error)
+            return false
+        }
+    }
+
+    func clearError() {
+        errorMessage = nil
+    }
+
+    func notePageCleanupFailure() {
+        errorMessage = "A temporary reader page could not be removed."
+    }
+
     @discardableResult
     func renew(id: String, retention: RetentionPeriod, now: Date = Date()) async -> Bool {
         saveWarning = nil
@@ -105,6 +170,7 @@ final class LibraryStore {
                 articles.append(updated)
             }
             sortArticles()
+            mutationRevision &+= 1
 
             guard updated.expiresAt != nil else { return true }
             let authorized = await notifications.requestAuthorization()
@@ -133,10 +199,12 @@ final class LibraryStore {
         do {
             try await storage.removeArticle(id: id)
             articles.removeAll { $0.id == id }
+            mutationRevision &+= 1
             await notifications.cancel(for: id)
             return true
         } catch ReaderStorageError.articleNotFound {
             articles.removeAll { $0.id == id }
+            mutationRevision &+= 1
             await notifications.cancel(for: id)
             return true
         } catch {
@@ -151,10 +219,13 @@ final class LibraryStore {
         for article in expired {
             do {
                 try await storage.removeArticle(id: article.id)
-                await notifications.cancel(for: article.id)
                 articles.removeAll { $0.id == article.id }
+                mutationRevision &+= 1
+                await notifications.cancel(for: article.id)
             } catch ReaderStorageError.articleNotFound {
                 articles.removeAll { $0.id == article.id }
+                mutationRevision &+= 1
+                await notifications.cancel(for: article.id)
             } catch {
                 errorMessage = message(for: error)
             }
@@ -162,12 +233,12 @@ final class LibraryStore {
         sortArticles()
     }
 
-    func document(for article: OfflineArticle) async throws -> ReaderDocument {
+    func document(for article: OfflineArticle, forum: Forum? = nil) async throws -> ReaderDocument {
         let stored = try await storage.readArticle(id: article.id)
         let meta = stored.meta
         return ReaderDocument(
             id: meta.id,
-            forum: meta.sourceForum,
+            forum: forum ?? meta.sourceForum,
             title: meta.title,
             context: meta.kind == .epub ? "Imported book" : nil,
             author: meta.author,
@@ -188,17 +259,31 @@ final class LibraryStore {
     }
 
     private func message(for error: Error) -> String {
+        if let error = error as? EPUBImportError {
+            return error.userMessage
+        }
         if let error = error as? ReaderStorageError {
             return error.userMessage
         }
-        if error is OfflineArchiverError {
-            return "That article is already saved."
+        if let error = error as? OfflineArchiverError {
+            switch error {
+            case .alreadyArchived:
+                return "That article is already saved."
+            case .unsupportedDocument:
+                return "That item could not be prepared for offline reading."
+            }
         }
         if error is ReaderCompressionError {
             return "The article could not be compressed."
         }
         if error is HTMLProcessorError {
             return "The article could not be prepared for offline reading."
+        }
+        if error is ImageProcessingError {
+            return "An image inside that EPUB could not be prepared."
+        }
+        if error is CancellationError {
+            return "The import was cancelled."
         }
         return "The offline library could not be updated."
     }
