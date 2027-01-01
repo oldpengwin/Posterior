@@ -669,7 +669,7 @@ actor EPUBImporter {
 
     // MARK: - Chapters and images
 
-    private func assemble(
+    nonisolated private func assemble(
         metadata: EPUBPackageMetadata,
         archive: Archive,
         files: [String: Entry],
