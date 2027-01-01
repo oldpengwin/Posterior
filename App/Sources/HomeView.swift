@@ -66,13 +66,13 @@ struct HomeView: View {
 
     private var emptyState: some View {
         ContentUnavailableView {
-            Label(feed.errorMessage == nil ? "Nothing to read yet" : "Couldn’t load the feed",
-                  systemImage: feed.errorMessage == nil ? "book" : "wifi.exclamationmark")
+            Label(app.feed.errorMessage == nil ? "Nothing to read yet" : "Couldn’t load the feed",
+                  systemImage: app.feed.errorMessage == nil ? "book" : "wifi.exclamationmark")
         } description: {
-            Text(feed.errorMessage ?? "LessWrong’s newest posts will appear here.")
+            Text(app.feed.errorMessage ?? "LessWrong’s newest posts will appear here.")
         } actions: {
             Button("Try Again") {
-                Task { await feed.refresh() }
+                Task { await app.feed.refresh() }
             }
             .buttonStyle(.bordered)
         }
@@ -88,7 +88,7 @@ struct HomeView: View {
                 .lineLimit(2)
             Spacer(minLength: 8)
             Button("Retry") {
-                Task { await feed.refresh() }
+                Task { await app.feed.refresh() }
             }
             .font(.footnote.weight(.semibold))
         }
