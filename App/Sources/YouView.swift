@@ -28,6 +28,12 @@ struct YouView: View {
 
                     LabeledContent("Karma", value: user.karma.map { String(format: "%.0f", $0) } ?? "—")
                     LabeledContent("Posts", value: user.postCount.map(String.init) ?? "—")
+
+                    NavigationLink {
+                        ProfileView(seed: user)
+                    } label: {
+                        Label("View Profile", systemImage: "person.crop.circle")
+                    }
                 }
                 .listRowBackground(Color.lwPaper)
 
@@ -68,6 +74,15 @@ struct YouView: View {
                         .tint(.lwMoss)
                     }
                     .padding(.vertical, 6)
+                }
+                .listRowBackground(Color.lwPaper)
+            }
+
+            if !app.isSignedIn, let notice = app.signOutNotice {
+                Section {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(Color.lwTextSecondary)
                 }
                 .listRowBackground(Color.lwPaper)
             }

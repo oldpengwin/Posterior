@@ -32,7 +32,10 @@ struct HomeView: View {
                 } else {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(feed.posts.enumerated()), id: \.element.id) { index, post in
-                            PostRow(post: post)
+                            NavigationLink(value: post) {
+                                PostRow(post: post)
+                            }
+                            .buttonStyle(.plain)
                             if index < feed.posts.count - 1 {
                                 Divider()
                                     .overlay(Color.lwHairline)
@@ -60,6 +63,9 @@ struct HomeView: View {
         }
         .refreshable {
             await feed.refresh()
+        }
+        .navigationDestination(for: LWPost.self) { post in
+            PostDetailView(postID: post.id, initialPost: post)
         }
         .accessibilityIdentifier("homeScreen")
     }

@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Check out the repository
@@ -53,7 +53,7 @@ jobs:
           xcodebuild \
             -project LessWrongReader.xcodeproj \
             -scheme LessWrongReader \
-            -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=latest' \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
             -derivedDataPath build/DerivedData \
             -resultBundlePath build/TestResults.xcresult \
             test | tee build/xcodebuild.log
