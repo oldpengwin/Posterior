@@ -1,0 +1,32 @@
+# Xcode and build products
+DerivedData/
+build/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+xcuserdata/
+*.xcuserstate
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Local development and secrets
+.env
+.env.*
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+AuthKey_*.p8
+*.local
+.planning/
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/build/
+.impeccable/config.local.json
+_lw_research/
+
+# macOS
+.DS_Store
