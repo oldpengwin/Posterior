@@ -1,0 +1,8 @@
+Initial release.
+
+- LessWrong, EA Forum, and Alignment Forum sources with their own reading surfaces
+- Native tab bar and source switcher
+- 3, 7, or 30-day offline saves with countdown reminders
+- Background narration with Text, Focus, and Captions modes
+- RSVP speed reader and white/grey/brown reading noise
+- Drafts, profiles, search, and EPUB import

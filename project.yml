@@ -62,6 +62,11 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         ENABLE_PREVIEWS: YES
         DEVELOPMENT_TEAM: H7D7784WHB
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: Posterior App Store
     dependencies:
       - package: PosteriorCore
       - package: SwiftSoup

@@ -1,0 +1,21 @@
+A private, native reader for LessWrong, the EA Forum, and the Alignment Forum.
+
+Posterior keeps each forum's own reading experience instead of flattening them into one feed. Switch between LessWrong, Effective Altruism, and Alignment with the source menu or the tabs at the top of Home. Every source keeps its own palette, typography, account session, and drafts.
+
+READ OFFLINE YOUR WAY
+Save a post for 3, 7, or 30 days. Posterior stores a compressed local copy of the article and its images. Expiry reminders are scheduled on your device, and expired copies leave automatically. Keep Longer offers the same three windows.
+
+LISTEN
+Use the installed Apple voice of your choice — including Enhanced and Premium voices — with speed and pitch controls. Narration keeps playing with the phone locked and offers lock-screen controls. Read along with word highlighting, focus on one word at a time, or use captions. Or switch to RSVP for a silent speed-reading mode with a draggable words-per-minute slider.
+
+A QUIET READING BED
+White, grey, and brown reading noise, with volume and a timer, continue while the phone is locked. Noise and narration do not overlap.
+
+YOUR ACCOUNT, YOUR DEVICE
+Sign in directly to the selected forum. The password is sent only to that forum over HTTPS and is never stored. Only the session token stays in the iOS Keychain. There is no Posterior account, no developer server, no analytics, no ads, and no tracking.
+
+Also includes drafts, profile search and profiles, a shared offline library, dark and light modes, Dynamic Type, VoiceOver labels, and an EPUB import for DRM-free reflowable books.
+
+Posterior is open source at github.com/oldpengwin/Posterior. Built by Frost.
+
+Independent and not affiliated with LessWrong, the Centre for Effective Altruism, the EA Forum, the Alignment Forum, or Hacker News.
