@@ -13,7 +13,7 @@ enum HTMLProcessorError: Error, Sendable {
     case tooManyElements(maxCount: Int)
 }
 
-enum HTMLProcessor {
+nonisolated enum HTMLProcessor {
     static let baseURL = URL(string: "https://www.lesswrong.com")!
     static let importedImageHost = "epub.posterior.invalid"
     private static let allowedLinkSchemes: Set<String> = ["http", "https", "mailto"]
