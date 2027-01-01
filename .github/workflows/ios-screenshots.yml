@@ -73,13 +73,22 @@ jobs:
               -default-test-execution-time-allowance 300 \
               -maximum-test-execution-time-allowance 600 \
               test
-            mkdir -p "build/attachments-$label"
-            xcrun xcresulttool export attachments \
-              --path "build/Screens-$label.xcresult" \
-              --output-path "build/attachments-$label"
           }
           capture iphone "iPhone 17 Pro Max"
           capture ipad "iPad Pro 13-inch (M4)"
+
+      - name: Export screenshot attachments
+        if: always()
+        run: |
+          set -uo pipefail
+          for label in iphone ipad; do
+            if [ -d "build/Screens-$label.xcresult" ]; then
+              mkdir -p "build/attachments-$label"
+              xcrun xcresulttool export attachments \
+                --path "build/Screens-$label.xcresult" \
+                --output-path "build/attachments-$label" || true
+            fi
+          done
 
       - name: Keep the screenshot attachments
         if: always()

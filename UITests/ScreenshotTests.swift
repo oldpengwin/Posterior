@@ -14,16 +14,18 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(firstPost.waitForExistence(timeout: 60), "LessWrong feed did not load")
         capture("01-home-lesswrong")
 
-        let picker = app.segmentedControls["forumPicker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), "source picker missing")
-        picker.buttons["EA Forum"].tap()
-        waitForFeed(picker.buttons["EA Forum"], app: app)
+        let eaForum = app.segmentedControls.buttons["EA Forum"]
+        XCTAssertTrue(eaForum.waitForExistence(timeout: 10), "source picker missing")
+        eaForum.tap()
+        waitForFeed(eaForum, app: app)
         capture("02-home-ea")
-        picker.buttons["Alignment"].tap()
-        waitForFeed(picker.buttons["Alignment"], app: app)
+        let alignment = app.segmentedControls.buttons["Alignment"]
+        alignment.tap()
+        waitForFeed(alignment, app: app)
         capture("03-home-alignment")
-        picker.buttons["LessWrong"].tap()
-        waitForFeed(picker.buttons["LessWrong"], app: app)
+        let lessWrong = app.segmentedControls.buttons["LessWrong"]
+        lessWrong.tap()
+        waitForFeed(lessWrong, app: app)
 
         let post = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
         XCTAssertTrue(post.waitForExistence(timeout: 30), "LessWrong feed did not return")
