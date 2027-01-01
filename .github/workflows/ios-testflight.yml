@@ -1,0 +1,183 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, sign and export the IPA without uploading
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: posterior-ios-testflight-${{ github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  testflight:
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    env:
+      BUNDLE_ID: com.oxfrost.posterior
+      APP_NAME: Posterior
+      BUILD_NAME: 0.1.0
+      TEAM_ID: H7D7784WHB
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$XCODE_APP" ]; then
+            XCODE_APP=/Applications/Xcode.app
+          fi
+          echo "Using $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          rm -rf /tmp/xcodegen
+          unzip -q /tmp/xcodegen.zip -d /tmp
+          mkdir -p "$HOME/.local/xcodegen"
+          PREFIX="$HOME/.local/xcodegen" /tmp/xcodegen/install.sh
+          echo "$HOME/.local/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/xcodegen/bin/xcodegen" version
+
+      - name: Put the App Store Connect API key where altool looks for it
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          echo "$ASC_KEY_CONTENT" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+      - name: Import the distribution certificate and Posterior profile
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_CERT: ${{ secrets.SIGNING_CERT }}
+          SIGNING_CHAIN: ${{ secrets.SIGNING_CHAIN }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+          PROFILE_POSTERIOR: ${{ secrets.PROFILE_POSTERIOR }}
+        run: |
+          set -euo pipefail
+          OPENSSL=""
+          if command -v brew >/dev/null 2>&1; then
+            BREW_OPENSSL="$(brew --prefix openssl@3 2>/dev/null)/bin/openssl"
+            if [ -x "$BREW_OPENSSL" ]; then
+              OPENSSL="$BREW_OPENSSL"
+            fi
+          fi
+          if [ -z "$OPENSSL" ]; then
+            OPENSSL=/usr/bin/openssl
+          fi
+          LEGACY=""
+          if "$OPENSSL" pkcs12 -help 2>&1 | grep -q -- "-legacy"; then
+            LEGACY="-legacy"
+          fi
+          echo "Using OpenSSL: $OPENSSL (legacy flag: ${LEGACY:-none})"
+          mkdir -p /tmp/sign
+          echo "$SIGNING_KEY"   | base64 --decode > /tmp/sign/key.pem
+          echo "$SIGNING_CERT"  | base64 --decode > /tmp/sign/cert.pem
+          echo "$SIGNING_CHAIN" | base64 --decode > /tmp/sign/chain.pem
+          test -n "$P12_PASSWORD"
+          "$OPENSSL" pkcs12 -export $LEGACY \
+            -inkey /tmp/sign/key.pem \
+            -in /tmp/sign/cert.pem \
+            -certfile /tmp/sign/chain.pem \
+            -out /tmp/sign/signing.p12 \
+            -passout pass:"$P12_PASSWORD"
+          "$OPENSSL" pkcs12 -in /tmp/sign/signing.p12 $LEGACY \
+            -passin pass:"$P12_PASSWORD" -noout
+          security create-keychain -p actions build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p actions build.keychain
+          security set-keychain-settings -lut 21600 build.keychain
+          security import /tmp/sign/signing.p12 -k build.keychain -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k actions build.keychain
+          rm -rf /tmp/sign
+
+          PROFILES="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES"
+          echo "$PROFILE_POSTERIOR" | base64 --decode > "$PROFILES/posterior.mobileprovision"
+          security find-identity -v -p codesigning build.keychain
+
+      - name: Generate the Xcode project
+        run: |
+          set -euo pipefail
+          xcodegen generate
+
+      - name: Archive with manual App Store signing
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          security unlock-keychain -p actions build.keychain
+          xcodebuild \
+            -project Posterior.xcodeproj \
+            -scheme Posterior \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Posterior.xcarchive \
+            archive \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="Posterior App Store" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            MARKETING_VERSION="$BUILD_NAME" \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO
+
+      - name: Export the .ipa
+        run: |
+          set -euo pipefail
+          mkdir -p build/export
+          security unlock-keychain -p actions build.keychain
+          xcodebuild -exportArchive \
+            -archivePath build/Posterior.xcarchive \
+            -exportOptionsPlist .github/ExportOptions.plist \
+            -exportPath build/export
+          ls -l build/export
+
+      - name: Upload to TestFlight
+        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          IPA=$(ls build/export/*.ipa | head -n 1)
+          echo "uploading $IPA ($(wc -c < "$IPA") bytes)"
+          OUTPUT=$(mktemp)
+          set +e
+          xcrun altool --upload-app \
+            -f "$IPA" \
+            -t ios \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID" \
+            --verbose 2>&1 | tee "$OUTPUT"
+          ALTOOL_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$ALTOOL_STATUS" -ne 0 ] || grep -Eq 'Failed to upload package|STATE_ERROR\.VALIDATION_ERROR|Validation failed' "$OUTPUT"; then
+            echo "::error::altool did not accept the build; see the validation message above."
+            exit 1
+          fi
+
+      - name: Keep the build logs when something fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-testflight-logs
+          path: |
+            build/export/**
+            build/Posterior.xcarchive/Info.plist
+          if-no-files-found: ignore
