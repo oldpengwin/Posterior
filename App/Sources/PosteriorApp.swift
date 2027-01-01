@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 @MainActor
-struct LessWrongReaderApp: App {
+struct PosteriorApp: App {
     @State private var app = AppEnvironment.shared
 
     var body: some Scene {

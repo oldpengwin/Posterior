@@ -16,7 +16,7 @@ struct DraftEditorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             TextField("Title", text: $title)
-                .font(.lwSerif(.title2, weight: .semibold))
+                .font(.lwDisplay(.title2, bold: true))
                 .foregroundStyle(Color.lwTextPrimary)
                 .textInputAutocapitalization(.sentences)
                 .padding(.horizontal, 18)

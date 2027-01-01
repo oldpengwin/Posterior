@@ -159,7 +159,7 @@ private struct ProfileHeader: View {
                 LWMonogram(user: user, size: 64)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(user.name)
-                        .font(.lwSerif(.title2, weight: .semibold))
+                        .font(.lwDisplay(.title2, bold: true))
                         .foregroundStyle(Color.lwTextPrimary)
                     if !user.handle.isEmpty {
                         Text(user.handle)

@@ -36,6 +36,6 @@ struct RootView: View {
                 }
             }
         }
-        .tabViewStyle(.sidebarAdaptable)
+        .tabViewStyle(.automatic)
     }
 }

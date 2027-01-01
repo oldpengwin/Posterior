@@ -1,4 +1,4 @@
-import LessWrongCore
+import PosteriorCore
 import SwiftUI
 
 private enum LibrarySection: String, CaseIterable, Identifiable {
@@ -18,6 +18,7 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var section: LibrarySection = .offline
+    @State private var renewTarget: OfflineArticle?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,6 +53,24 @@ struct LibraryView: View {
                 await app.library.pruneExpired()
             }
         }
+        .confirmationDialog(
+            "Keep offline for…",
+            isPresented: Binding(
+                get: { renewTarget != nil },
+                set: { if !$0 { renewTarget = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: renewTarget
+        ) { article in
+            ForEach(RetentionPeriod.allCases) { period in
+                Button("\(period.days) Days") {
+                    Task { _ = await app.library.renew(id: article.id, retention: period) }
+                }
+            }
+            Button("Cancel", role: .cancel) { renewTarget = nil }
+        } message: { _ in
+            Text("Choose how long to keep this offline copy. The countdown starts again now.")
+        }
     }
 
     @ViewBuilder
@@ -74,7 +93,7 @@ struct LibraryView: View {
             } description: {
                 Text(
                     app.library.errorMessage
-                        ?? "Tap the bookmark on a post to save it for three days. Expired copies leave this device."
+                        ?? "Tap the bookmark on a post to save it for 3, 7, or 30 days. Expired copies leave this device."
                 )
             } actions: {
                 if app.library.errorMessage != nil {
@@ -99,7 +118,7 @@ struct LibraryView: View {
                 if app.library.notificationsDenied {
                     Section {
                         Label(
-                            "Countdown notifications are off. The 3-day expiry still applies.",
+                            "Countdown notifications are off. The expiry timer still applies.",
                             systemImage: "bell.slash"
                         )
                         .font(.footnote)
@@ -124,7 +143,7 @@ struct LibraryView: View {
 
                             if !article.isPermanent {
                                 Button {
-                                    Task { _ = await app.library.renew(id: article.id) }
+                                    renewTarget = article
                                 } label: {
                                     Label("Keep Longer", systemImage: "calendar.badge.plus")
                                 }
@@ -133,9 +152,9 @@ struct LibraryView: View {
                         }
                     }
                 } header: {
-                    Text("Saved for 3 days")
+                    Text("Saved offline")
                 } footer: {
-                    Text("Offline copies leave this device when their three-day window ends.")
+                    Text("Offline copies leave this device when the period you chose ends.")
                 }
                 .listRowBackground(Color.lwPaper)
             }
@@ -186,7 +205,7 @@ private struct OfflineArticleRow: View {
 
                 ProgressView(
                     value: article.remaining(now: now),
-                    total: OfflineWindow.duration
+                    total: article.retention?.seconds ?? OfflineWindow.duration
                 )
                 .progressViewStyle(.linear)
                 .tint(.lwMoss)

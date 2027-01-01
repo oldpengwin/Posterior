@@ -110,7 +110,7 @@ struct HomeView: View {
 
 struct WordmarkView: View {
     var body: some View {
-        Text("LESSWRONG")
+        Text("POSTERIOR")
             .font(.lwWordmark)
             .tracking(1.1)
             .foregroundStyle(Color.lwTextPrimary)

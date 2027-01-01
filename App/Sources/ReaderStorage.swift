@@ -1,5 +1,5 @@
 import Foundation
-import LessWrongCore
+import PosteriorCore
 
 enum ReaderStorageError: Error, Sendable {
     case missingReaderAssets
@@ -50,7 +50,7 @@ actor ReaderStorage {
             base = fileManager.urls(
                 for: .applicationSupportDirectory,
                 in: .userDomainMask
-            )[0].appendingPathComponent("LessWrongReader", isDirectory: true)
+            )[0].appendingPathComponent("Posterior", isDirectory: true)
         }
         self.supportRoot = base
         self.readerRoot = base.appendingPathComponent("Reader", isDirectory: true)
@@ -92,6 +92,16 @@ actor ReaderStorage {
             try fileManager.removeItem(at: assetsRoot)
         }
         try fileManager.copyItem(at: source, to: assetsRoot)
+
+        let fonts = assetsRoot.appendingPathComponent("fonts", isDirectory: true)
+        try fileManager.createDirectory(at: fonts, withIntermediateDirectories: true)
+        for name in ["ETBook-Roman.ttf", "ETBook-Bold.ttf"] {
+            guard let font = Bundle.main.url(forResource: name, withExtension: nil) else {
+                throw ReaderStorageError.missingReaderAssets
+            }
+            try fileManager.copyItem(at: font, to: fonts.appendingPathComponent(name))
+        }
+
         try Data(version.utf8).write(to: marker, options: .atomic)
     }
 
@@ -182,7 +192,7 @@ actor ReaderStorage {
         )
     }
 
-    func renewArticle(id: String, now: Date = Date()) throws -> OfflineArticle {
+    func renewArticle(id: String, retention: RetentionPeriod, now: Date = Date()) throws -> OfflineArticle {
         try validateIdentifier(id)
         let directory = offlineRoot.appendingPathComponent(id, isDirectory: true)
         let metaURL = directory.appendingPathComponent("meta.json")
@@ -192,7 +202,7 @@ actor ReaderStorage {
         var meta = try JSONDecoder().decode(OfflineArticle.self, from: Data(contentsOf: metaURL))
         guard meta.expiresAt != nil else { return meta }
         meta.savedAt = now
-        meta.expiresAt = OfflineWindow.expiresAt(savedAt: now)
+        meta.expiresAt = retention.expiresAt(savedAt: now)
         try JSONEncoder().encode(meta).write(to: metaURL, options: .atomic)
         return meta
     }

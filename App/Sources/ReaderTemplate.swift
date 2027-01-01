@@ -29,7 +29,7 @@ enum ReaderTemplate {
         if let url = safeURL(document.sourceURL, schemes: ["http", "https"]) {
             footer = "<a href=\"\(HTMLProcessor.escapeHTML(url.absoluteString))\">Open on LessWrong</a>"
         } else {
-            footer = "LessWrong Reader"
+            footer = "Posterior"
         }
 
         return """

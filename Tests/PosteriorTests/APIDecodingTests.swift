@@ -1,5 +1,5 @@
 import XCTest
-@testable import LessWrongReader
+@testable import Posterior
 
 final class APIDecodingTests: XCTestCase {
     private func decoder() -> JSONDecoder {

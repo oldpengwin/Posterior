@@ -44,9 +44,13 @@ final class LibraryStore {
     }
 
     @discardableResult
-    func save(document: ReaderDocument, now: Date = Date()) async -> Bool {
+    func save(
+        document: ReaderDocument,
+        retention: RetentionPeriod,
+        now: Date = Date()
+    ) async -> Bool {
         if article(for: document.id) != nil {
-            return await renew(id: document.id, now: now)
+            return await renew(id: document.id, retention: retention, now: now)
         }
 
         saveWarning = nil
@@ -56,7 +60,7 @@ final class LibraryStore {
         notificationsDenied = !authorized
 
         do {
-            let outcome = try await archiver.archive(document, now: now)
+            let outcome = try await archiver.archive(document, retention: retention, now: now)
             articles.removeAll { $0.id == outcome.article.id }
             articles.append(outcome.article)
             sortArticles()
@@ -79,7 +83,7 @@ final class LibraryStore {
             }
 
             if !warnings.isEmpty {
-                saveWarning = "Saved for 3 days. " + warnings.joined(separator: " ")
+                saveWarning = warnings.joined(separator: " ")
             }
             return true
         } catch {
@@ -89,11 +93,11 @@ final class LibraryStore {
     }
 
     @discardableResult
-    func renew(id: String, now: Date = Date()) async -> Bool {
+    func renew(id: String, retention: RetentionPeriod, now: Date = Date()) async -> Bool {
         saveWarning = nil
         errorMessage = nil
         do {
-            let updated = try await storage.renewArticle(id: id, now: now)
+            let updated = try await storage.renewArticle(id: id, retention: retention, now: now)
             if let index = articles.firstIndex(where: { $0.id == id }) {
                 articles[index] = updated
             } else {
@@ -109,10 +113,10 @@ final class LibraryStore {
                     try await notifications.schedule(for: updated)
                 } catch {
                     notificationsDenied = true
-                    saveWarning = "Kept for 3 more days. The countdown reminders could not be scheduled."
+                    saveWarning = "The countdown reminders could not be scheduled."
                 }
             } else {
-                saveWarning = "Kept for 3 more days. Notifications are off, so countdown reminders will not appear."
+                saveWarning = "Notifications are off, so countdown reminders will not appear."
             }
             return true
         } catch {

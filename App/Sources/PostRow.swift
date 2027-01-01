@@ -8,7 +8,7 @@ struct PostRow: View {
             scoreRail
             VStack(alignment: .leading, spacing: 6) {
                 Text(post.title)
-                    .font(.lwSerif(.title3, weight: .semibold))
+                    .font(.lwDisplay(.title3, bold: true))
                     .foregroundStyle(Color.lwTextPrimary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)

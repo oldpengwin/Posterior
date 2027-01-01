@@ -21,7 +21,7 @@ struct DraftRecord: Codable, Identifiable, Hashable, Sendable {
 @MainActor
 @Observable
 final class DraftsStore {
-    let api: LessWrongAPI
+    let api: ForumAPI
     let storage: ReaderStorage
 
     var drafts: [DraftRecord] = []
@@ -33,7 +33,7 @@ final class DraftsStore {
 
     private var localSaveTask: Task<Void, Never>?
 
-    init(api: LessWrongAPI, storage: ReaderStorage) {
+    init(api: ForumAPI, storage: ReaderStorage) {
         self.api = api
         self.storage = storage
     }

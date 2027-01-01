@@ -1,4 +1,4 @@
-# LessWrong Reader — plan and evidence
+# Posterior — plan and evidence
 
 Updated 2027-01-01.
 
@@ -19,11 +19,11 @@ Ship a native iPhone/iPad LessWrong client to TestFlight, open source, local-fir
 ## Steps
 
 1. **Green-light the delivery route.** GitHub repo exists and is public; App ID exists; API/GraphQL access verified; Xcode 27 runner label confirmed.
-   - Check: `gh repo view oldpengwin/Lesswrong-Reader` returns public; `com.LessWrong.Reader` lookup returns `W7V32HXMKK`.
+   - Check: `gh repo view oldpengwin/Posterior` returns public; `com.oxfrost.posterior` lookup returns `W7V32HXMKK`.
 2. **Write product and design contracts.** PRODUCT.md, DESIGN.md, license, repository basics.
    - Check: all three files exist; design tokens match the live site values.
 3. **Build pure Swift core.** Hot ranking, expiry policy, RSVP timing/tokenization, narration segmentation, archive metadata.
-   - Check: `swift test` in `Packages/LessWrongCore` passes and a deliberately failing test proves the harness.
+   - Check: `swift test` in `Packages/PosteriorCore` passes and a deliberately failing test proves the harness.
 4. **Build network/auth layer.** GraphQL client, login mutation, keychain token, user/post/comment/profile/draft queries, bounded errors.
    - Check: Xcode unit tests decode live-shaped fixtures; token never enters logs or UserDefaults.
 5. **Build storage and offline.** Compressed HTML/text archives, image download and resize, 72-hour expiry, notifications, background cleanup, feed cache.
@@ -41,9 +41,9 @@ Ship a native iPhone/iPad LessWrong client to TestFlight, open source, local-fir
 
 ## Current evidence (measured)
 
-- GitHub repository: public, `https://github.com/oldpengwin/Lesswrong-Reader`.
+- GitHub repository: public, `https://github.com/oldpengwin/Posterior`.
 - GitHub account identity: `oldpengwin` / display name “Frost (pengwin)”, user id 271764855.
-- App ID: `W7V32HXMKK`, `com.LessWrong.Reader`, universal, seed `H7D7784WHB`.
+- App ID: `W7V32HXMKK`, `com.oxfrost.posterior`, universal, seed `H7D7784WHB`.
 - App Store Connect API key: `whoami` returned `{"ok": true, "bundle_ids": 5}`.
 - Live GraphQL: `posts`, `post`, `users`, `comments`, `currentUser` selectors exist; login mutation returned by schema; public `posts` query returned real data.
 - Ranking source: `packages/lesswrong/lib/scoring.ts` uses `Math.round((baseScore / Math.pow(ageInHours + 2, 1.15))*1e6)/1e6` for the classic HN score.

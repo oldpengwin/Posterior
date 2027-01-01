@@ -9,6 +9,27 @@ struct YouView: View {
         @Bindable var settings = app.settings
 
         Form {
+            Section {
+                HStack(spacing: 14) {
+                    Image("PosteriorMark")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .accessibilityLabel("Posterior")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Posterior")
+                            .font(.lwDisplay(.title2, bold: true))
+                            .foregroundStyle(Color.lwTextPrimary)
+                        Text("Private forum reader")
+                            .font(.footnote)
+                            .foregroundStyle(Color.lwTextSecondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .listRowBackground(Color.lwPaper)
+
             if let user = app.currentUser {
                 Section {
                     HStack(spacing: 14) {
@@ -101,10 +122,10 @@ struct YouView: View {
             .listRowBackground(Color.lwPaper)
 
             Section {
-                Link("Source Code", destination: URL(string: "https://github.com/oldpengwin/Lesswrong-Reader")!)
+                Link("Source Code", destination: URL(string: "https://github.com/oldpengwin/Posterior")!)
                 Text("Version 0.1.0")
                     .foregroundStyle(Color.lwTextSecondary)
-                Text("Made by Frost. Not affiliated with LessWrong.")
+                Text("Made by Frost. Independent of LessWrong, EA Forum, Alignment Forum, and Hacker News.")
                     .font(.footnote)
                     .foregroundStyle(Color.lwTextSecondary)
             } header: {

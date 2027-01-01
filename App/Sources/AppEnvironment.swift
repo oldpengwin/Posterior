@@ -7,7 +7,7 @@ import SwiftUI
 final class AppEnvironment {
     static let shared = AppEnvironment()
 
-    let api: LessWrongAPI
+    let api: ForumAPI
     let settings: SettingsStore
     let feed: FeedStore
     let storage: ReaderStorage
@@ -27,7 +27,7 @@ final class AppEnvironment {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.settings = SettingsStore(defaults: defaults)
-        let api = LessWrongAPI()
+        let api = ForumAPI()
         let storage = ReaderStorage()
         self.api = api
         self.feed = FeedStore(api: api)

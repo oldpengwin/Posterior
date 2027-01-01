@@ -1,5 +1,5 @@
 import XCTest
-@testable import LessWrongCore
+@testable import PosteriorCore
 
 final class RSVPTests: XCTestCase {
     func testTokenizationKeepsPunctuationAndParagraphBoundaries() {

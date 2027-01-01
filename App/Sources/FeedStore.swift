@@ -1,11 +1,11 @@
 import Foundation
-import LessWrongCore
+import PosteriorCore
 import Observation
 
 @MainActor
 @Observable
 final class FeedStore {
-    let api: LessWrongAPI
+    let api: ForumAPI
 
     var mode: FeedMode = .recommended
     var posts: [LWPost] = []
@@ -16,7 +16,7 @@ final class FeedStore {
     private var loadedMode: FeedMode?
     private var generation = 0
 
-    init(api: LessWrongAPI) {
+    init(api: ForumAPI) {
         self.api = api
     }
 

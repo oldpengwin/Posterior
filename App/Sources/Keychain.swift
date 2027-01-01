@@ -6,7 +6,7 @@ enum KeychainError: Error, Sendable {
 }
 
 enum Keychain {
-    private static let service = "com.LessWrong.Reader.auth"
+    private static let service = "com.oxfrost.posterior.auth"
     private static let account = "loginToken"
 
     private static var baseQuery: [String: Any] {

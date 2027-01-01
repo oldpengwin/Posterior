@@ -1,3 +1,4 @@
+import PosteriorCore
 import SwiftUI
 
 struct PostDetailView: View {
@@ -71,8 +72,8 @@ struct PostDetailView: View {
                     BookmarkMenu(
                         isSaved: isSaved,
                         isSaving: isSaving,
-                        save: { Task { await save() } },
-                        renew: { Task { await renew() } }
+                        save: { retention in Task { await save(retention: retention) } },
+                        renew: { retention in Task { await renew(retention: retention) } }
                     )
                     if let shareURL = document.flatMap({ $0.sourceURL }).flatMap(URL.init(string:)) {
                         ShareLink(item: shareURL) {
@@ -173,15 +174,18 @@ struct PostDetailView: View {
         isLoading = false
     }
 
-    private func save() async {
+    private func save(retention: RetentionPeriod) async {
         guard let document else { return }
         isSaving = true
         defer { isSaving = false }
 
-        let succeeded = await app.library.save(document: document)
+        let succeeded = await app.library.save(document: document, retention: retention)
         if succeeded {
             if let warning = app.library.saveWarning {
-                detailAlert = DetailAlert(title: "Saved for 3 days", message: warning)
+                detailAlert = DetailAlert(
+                    title: "Saved for \(retention.days) days",
+                    message: warning
+                )
             }
         } else {
             detailAlert = DetailAlert(
@@ -191,14 +195,17 @@ struct PostDetailView: View {
         }
     }
 
-    private func renew() async {
+    private func renew(retention: RetentionPeriod) async {
         isSaving = true
         defer { isSaving = false }
 
-        let succeeded = await app.library.renew(id: postID)
+        let succeeded = await app.library.renew(id: postID, retention: retention)
         if succeeded {
             if let warning = app.library.saveWarning {
-                detailAlert = DetailAlert(title: "Kept for 3 more days", message: warning)
+                detailAlert = DetailAlert(
+                    title: "Kept for \(retention.days) days",
+                    message: warning
+                )
             }
         } else {
             detailAlert = DetailAlert(
@@ -218,15 +225,25 @@ private struct DetailAlert: Identifiable {
 private struct BookmarkMenu: View {
     let isSaved: Bool
     let isSaving: Bool
-    let save: () -> Void
-    let renew: () -> Void
+    let save: (RetentionPeriod) -> Void
+    let renew: (RetentionPeriod) -> Void
 
     var body: some View {
         Menu {
             if isSaved {
-                Button("Keep for 3 More Days", action: renew)
+                Menu("Keep Longer") {
+                    ForEach(RetentionPeriod.allCases) { period in
+                        Button("\(period.days) Days") {
+                            renew(period)
+                        }
+                    }
+                }
             } else {
-                Button("Save for 3 Days", action: save)
+                ForEach(RetentionPeriod.allCases) { period in
+                    Button("Save for \(period.days) Days") {
+                        save(period)
+                    }
+                }
             }
         } label: {
             Image(systemName: isSaved ? "bookmark.fill" : "bookmark")

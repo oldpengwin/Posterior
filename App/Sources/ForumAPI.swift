@@ -1,6 +1,6 @@
 import Foundation
 
-actor LessWrongAPI {
+actor ForumAPI {
     static let defaultBaseURL = URL(string: "https://www.lesswrong.com")!
     private static let maxResponseBytes = 8 * 1024 * 1024
 
@@ -11,12 +11,12 @@ actor LessWrongAPI {
     private var token: String?
 
     init(
-        session: URLSession = LessWrongAPI.makeSession(),
-        baseURL: URL = LessWrongAPI.defaultBaseURL
+        session: URLSession = ForumAPI.makeSession(),
+        baseURL: URL = ForumAPI.defaultBaseURL
     ) {
         self.session = session
         self.baseURL = baseURL
-        self.decoder = LessWrongAPI.makeDecoder()
+        self.decoder = ForumAPI.makeDecoder()
         self.encoder = JSONEncoder()
     }
 
@@ -79,7 +79,7 @@ actor LessWrongAPI {
         }
 
         let payload: Payload = try await execute(
-            query: LessWrongAPI.loginQuery,
+            query: ForumAPI.loginQuery,
             variables: Variables(username: username, password: password),
             attachToken: false,
             requiresAuthentication: false
@@ -114,7 +114,7 @@ actor LessWrongAPI {
             }
             do {
                 let _: Payload = try await execute(
-                    query: LessWrongAPI.logoutQuery,
+                    query: ForumAPI.logoutQuery,
                     variables: EmptyVariables(),
                     attachToken: true,
                     requiresAuthentication: true
@@ -139,7 +139,7 @@ actor LessWrongAPI {
             let currentUser: LWUser?
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.currentUserQuery,
+            query: ForumAPI.currentUserQuery,
             variables: EmptyVariables(),
             attachToken: true,
             requiresAuthentication: true
@@ -162,7 +162,7 @@ actor LessWrongAPI {
             let results: [LWPost]
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.feedQuery,
+            query: ForumAPI.feedQuery,
             variables: Variables(view: view, limit: limit, offset: offset),
             attachToken: true,
             requiresAuthentication: false
@@ -183,7 +183,7 @@ actor LessWrongAPI {
             let results: [LWPost]
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.userPostsQuery,
+            query: ForumAPI.userPostsQuery,
             variables: Variables(userId: userID, limit: limit, offset: offset),
             attachToken: true,
             requiresAuthentication: false
@@ -202,7 +202,7 @@ actor LessWrongAPI {
             let post: Result?
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.postQuery,
+            query: ForumAPI.postQuery,
             variables: Variables(id: id),
             attachToken: true,
             requiresAuthentication: false
@@ -223,7 +223,7 @@ actor LessWrongAPI {
             let comments: Results
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.commentsQuery,
+            query: ForumAPI.commentsQuery,
             variables: Variables(postId: postID, limit: limit),
             attachToken: true,
             requiresAuthentication: false
@@ -242,7 +242,7 @@ actor LessWrongAPI {
             let users: Results
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.profileQuery,
+            query: ForumAPI.profileQuery,
             variables: Variables(slug: slug),
             attachToken: true,
             requiresAuthentication: false
@@ -306,7 +306,7 @@ actor LessWrongAPI {
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(LessWrongAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(ForumAPI.userAgent, forHTTPHeaderField: "User-Agent")
         if let token { request.setValue(token, forHTTPHeaderField: "loginToken") }
         request.httpBody = try encoder.encode(body)
 
@@ -352,7 +352,7 @@ actor LessWrongAPI {
             let posts: Results
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.draftsQuery,
+            query: ForumAPI.draftsQuery,
             variables: Variables(limit: limit, offset: offset),
             attachToken: true,
             requiresAuthentication: true
@@ -370,9 +370,9 @@ actor LessWrongAPI {
         struct PostOutput: Decodable {
             let data: LWPost?
         }
-        let data = LessWrongAPI.draftData(title: title, markdown: markdown)
+        let data = ForumAPI.draftData(title: title, markdown: markdown)
         let payload: Payload = try await execute(
-            query: LessWrongAPI.createDraftQuery,
+            query: ForumAPI.createDraftQuery,
             variables: Variables(data: data),
             attachToken: true,
             requiresAuthentication: true
@@ -393,8 +393,8 @@ actor LessWrongAPI {
             let data: LWPost?
         }
         let payload: Payload = try await execute(
-            query: LessWrongAPI.updateDraftQuery,
-            variables: Variables(id: id, data: LessWrongAPI.draftData(title: title, markdown: markdown)),
+            query: ForumAPI.updateDraftQuery,
+            variables: Variables(id: id, data: ForumAPI.draftData(title: title, markdown: markdown)),
             attachToken: true,
             requiresAuthentication: true
         )
@@ -453,7 +453,7 @@ actor LessWrongAPI {
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(LessWrongAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(ForumAPI.userAgent, forHTTPHeaderField: "User-Agent")
         if attachToken, let token {
             request.setValue(token, forHTTPHeaderField: "loginToken")
         }
@@ -462,7 +462,7 @@ actor LessWrongAPI {
         let (data, response) = try await send(request)
         let envelope = try decodeGraphQL(Payload.self, statusCode: response.statusCode, data: data)
         if let errors = envelope.errors, !errors.isEmpty {
-            throw LessWrongAPI.map(errors: errors)
+            throw ForumAPI.map(errors: errors)
         }
         guard let payload = envelope.data else { throw APIError.malformedResponse }
         return payload
@@ -478,7 +478,7 @@ actor LessWrongAPI {
         if statusCode == 400 || statusCode == 422 {
             if let envelope = try? decoder.decode(GraphQLEnvelope<Payload>.self, from: data),
                let errors = envelope.errors, !errors.isEmpty {
-                throw LessWrongAPI.map(errors: errors)
+                throw ForumAPI.map(errors: errors)
             }
             throw APIError.validation
         }
@@ -510,14 +510,14 @@ actor LessWrongAPI {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw APIError.malformedResponse }
-            guard data.count <= LessWrongAPI.maxResponseBytes else { throw APIError.responseTooLarge }
+            guard data.count <= ForumAPI.maxResponseBytes else { throw APIError.responseTooLarge }
             return (data, http)
         } catch let error as APIError {
             throw error
         } catch is CancellationError {
             throw APIError.cancelled
         } catch let error as URLError {
-            throw LessWrongAPI.map(error)
+            throw ForumAPI.map(error)
         } catch {
             throw APIError.server
         }
@@ -577,7 +577,7 @@ actor LessWrongAPI {
         }
     }
 
-    private static let userAgent = "LessWrongReader/0.1 (iOS; +https://github.com/oldpengwin/Lesswrong-Reader)"
+    private static let userAgent = "Posterior/0.1 (iOS; +https://github.com/oldpengwin/Posterior)"
 
     // MARK: - Queries
 

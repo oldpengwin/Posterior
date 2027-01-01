@@ -67,7 +67,33 @@ extension Font {
         .system(style, design: .serif, weight: weight)
     }
 
-    static let lwWordmark = Font.system(size: 23, weight: .semibold, design: .serif)
+    /// ET Book is LessWrong's header face. It is used for display moments
+    /// (wordmark, feed titles, article headings, focus word), while New York
+    /// carries long-form body text.
+    static func lwDisplay(_ style: Font.TextStyle, bold: Bool = false) -> Font {
+        let size: CGFloat
+        switch style {
+        case .largeTitle: size = 34
+        case .title: size = 28
+        case .title2: size = 22
+        case .title3: size = 20
+        case .headline: size = 17
+        case .subheadline: size = 15
+        case .body: size = 17
+        case .callout: size = 16
+        case .footnote: size = 13
+        case .caption: size = 12
+        case .caption2: size = 11
+        @unknown default: size = 17
+        }
+        return .custom(bold ? "ETBembo-BoldLF" : "ETBembo-RomanLF", size: size, relativeTo: style)
+    }
+
+    static func lwDisplay(size: CGFloat, relativeTo style: Font.TextStyle = .largeTitle, bold: Bool = false) -> Font {
+        .custom(bold ? "ETBembo-BoldLF" : "ETBembo-RomanLF", size: size, relativeTo: style)
+    }
+
+    static let lwWordmark = Font.custom("ETBembo-RomanLF", size: 23, relativeTo: .title2)
 }
 
 extension View {

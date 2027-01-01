@@ -1,4 +1,5 @@
 import Foundation
+import PosteriorCore
 
 enum OfflineContentKind: String, Codable, Sendable {
     case post
@@ -26,6 +27,10 @@ struct OfflineArticle: Codable, Identifiable, Hashable, Sendable {
 
     var isPermanent: Bool {
         expiresAt == nil
+    }
+
+    var retention: RetentionPeriod? {
+        OfflineWindow.retention(savedAt: savedAt, expiresAt: expiresAt)
     }
 
     func isExpired(now: Date = Date()) -> Bool {

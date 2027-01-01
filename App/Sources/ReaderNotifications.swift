@@ -1,5 +1,5 @@
 import Foundation
-import LessWrongCore
+import PosteriorCore
 import UserNotifications
 
 enum ReaderNotificationError: Error, Sendable {
@@ -35,28 +35,27 @@ struct ReaderNotifications {
     }
 
     func schedule(for article: OfflineArticle) async throws {
-        guard article.expiresAt != nil else { return }
+        guard let retention = article.retention else { return }
         guard await isAuthorized() else { throw ReaderNotificationError.notAuthorized }
 
         let identifiers = Self.identifiers(for: article.id)
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
 
-        let dates = OfflineWindow.reminderDates(savedAt: article.savedAt)
-        let hours = OfflineWindow.reminderElapsedHours
+        let reminders = retention.reminderDates(savedAt: article.savedAt)
         let now = Date()
-        for (date, hour) in zip(dates, hours) {
-            guard date > now else { continue }
+        for reminder in reminders {
+            guard reminder.date > now else { continue }
             let content = UNMutableNotificationContent()
-            content.title = title(for: hour)
-            content.body = body(for: article, hour: hour)
+            content.title = title(for: reminder.daysLeft)
+            content.body = body(for: article, retention: retention, daysLeft: reminder.daysLeft)
             content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(
-                timeInterval: max(1, date.timeIntervalSince(now)),
+                timeInterval: max(1, reminder.date.timeIntervalSince(now)),
                 repeats: false
             )
             let request = UNNotificationRequest(
-                identifier: Self.identifier(for: article.id, hour: hour),
+                identifier: Self.identifier(for: article.id, daysLeft: reminder.daysLeft),
                 content: content,
                 trigger: trigger
             )
@@ -70,28 +69,30 @@ struct ReaderNotifications {
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
-    private func title(for hour: Int) -> String {
-        switch hour {
-        case 24: return "2 days left to read"
-        case 48: return "1 day left to read"
-        default: return "Offline copy expired"
+    private func title(for daysLeft: Int) -> String {
+        switch daysLeft {
+        case 0: return "Offline copy expired"
+        case 1: return "1 day left to read"
+        default: return "\(daysLeft) days left to read"
         }
     }
 
-    private func body(for article: OfflineArticle, hour: Int) -> String {
-        switch hour {
-        case 24, 48:
-            return article.title
-        default:
-            return "“\(article.title)” reached the end of its 3-day offline window."
+    private func body(for article: OfflineArticle, retention: RetentionPeriod, daysLeft: Int) -> String {
+        if daysLeft == 0 {
+            return "“\(article.title)” reached the end of its \(retention.days)-day offline window."
         }
+        return article.title
     }
 
-    private static func identifier(for id: String, hour: Int) -> String {
-        "offline.\(id).\(hour)"
+    private static func identifier(for id: String, daysLeft: Int) -> String {
+        "offline.\(id).\(daysLeft)"
     }
 
     private static func identifiers(for id: String) -> [String] {
-        OfflineWindow.reminderElapsedHours.map { identifier(for: id, hour: $0) }
+        var values = Set<Int>([24, 48, 72])
+        for retention in RetentionPeriod.allCases {
+            values.formUnion(retention.reminderDaysLeft)
+        }
+        return values.sorted().map { identifier(for: id, daysLeft: $0) }
     }
 }

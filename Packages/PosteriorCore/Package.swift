@@ -2,19 +2,19 @@
 import PackageDescription
 
 let package = Package(
-    name: "LessWrongCore",
+    name: "PosteriorCore",
     platforms: [
         .iOS(.v18),
         .macOS(.v14),
     ],
     products: [
-        .library(name: "LessWrongCore", targets: ["LessWrongCore"]),
+        .library(name: "PosteriorCore", targets: ["PosteriorCore"]),
     ],
     targets: [
-        .target(name: "LessWrongCore"),
+        .target(name: "PosteriorCore"),
         .testTarget(
-            name: "LessWrongCoreTests",
-            dependencies: ["LessWrongCore"]
+            name: "PosteriorCoreTests",
+            dependencies: ["PosteriorCore"]
         ),
     ]
 )

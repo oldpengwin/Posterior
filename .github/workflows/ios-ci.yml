@@ -51,8 +51,8 @@ jobs:
           set -o pipefail
           mkdir -p build
           xcodebuild \
-            -project LessWrongReader.xcodeproj \
-            -scheme LessWrongReader \
+            -project Posterior.xcodeproj \
+            -scheme Posterior \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
             -derivedDataPath build/DerivedData \
             -resultBundlePath build/TestResults.xcresult \

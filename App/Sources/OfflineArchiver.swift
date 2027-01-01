@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import LessWrongCore
+import PosteriorCore
 
 struct ArchiveOutcome: Sendable {
     let article: OfflineArticle
@@ -31,7 +31,11 @@ actor OfflineArchiver {
         self.session = URLSession(configuration: configuration)
     }
 
-    func archive(_ document: ReaderDocument, now: Date = Date()) async throws -> ArchiveOutcome {
+    func archive(
+        _ document: ReaderDocument,
+        retention: RetentionPeriod,
+        now: Date = Date()
+    ) async throws -> ArchiveOutcome {
         guard document.archiveID == nil else { throw OfflineArchiverError.alreadyArchived }
 
         try Task.checkCancellation()
@@ -48,7 +52,7 @@ actor OfflineArchiver {
         let minutes = max(1, Int(ceil(Double(words) / 238.0)))
         let savedAt = now
         let expiresAt: Date? = document.kind == .post
-            ? OfflineWindow.expiresAt(savedAt: savedAt)
+            ? retention.expiresAt(savedAt: savedAt)
             : nil
 
         var meta = OfflineArticle(
@@ -103,7 +107,7 @@ actor OfflineArchiver {
             do {
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 25
-                request.setValue("LessWrongReader/0.1 (iOS; +https://github.com/oldpengwin/Lesswrong-Reader)", forHTTPHeaderField: "User-Agent")
+                request.setValue("Posterior/0.1 (iOS; +https://github.com/oldpengwin/Posterior)", forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse,
                       http.statusCode == 200,

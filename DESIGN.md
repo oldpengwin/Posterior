@@ -1,4 +1,4 @@
-# LessWrong Reader — Design
+# Posterior — Design
 
 ## World
 

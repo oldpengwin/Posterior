@@ -8,7 +8,7 @@ ios
 
 ## Stack
 
-delegated: native SwiftUI application for iPhone and iPad, deployment target iOS 18.0, built with Xcode 27 on a GitHub-hosted macOS runner. Core logic is a local Swift package (`Packages/LessWrongCore`). HTML is sanitized with SwiftSoup; EPUB containers are read with ZIPFoundation. There is no developer-operated backend.
+delegated: native SwiftUI application for iPhone and iPad, deployment target iOS 18.0, built with Xcode 27 on a GitHub-hosted macOS runner. Core logic is a local Swift package (`Packages/PosteriorCore`). HTML is sanitized with SwiftSoup; EPUB containers are read with ZIPFoundation. There is no developer-operated backend.
 
 ## Users
 
@@ -49,7 +49,7 @@ A native, open-source reader that mirrors LessWrong's own UI rather than inventi
 
 ## Brand Commitments
 
-- Product name: LessWrong Reader. The maker and repository author name is Frost.
+- Product name: Posterior. The maker and repository author name is Frost.
 - The visual authority is LessWrong.com's own reading interface: serif editorial content, cream paper, moss green, restrained panels, clear typographic hierarchy.
 - The app must not look like a generic AI-generated "calm reading app" or a purple-gradient productivity tool.
 - Use Apple's system iconography and controls. Where a site control has no native equivalent, prefer the native control.
@@ -60,7 +60,7 @@ A native, open-source reader that mirrors LessWrong's own UI rather than inventi
 - Live site: <https://www.lesswrong.com> (fetched 2027-01-01).
 - Live GraphQL endpoint: <https://www.lesswrong.com/graphql> — post, user, comment, login, and draft schema introspected on 2027-01-01.
 - LessWrong source checkout: ForumMagnum/ForumMagnum at `master` on 2027-01-01 (ranking code in `packages/lesswrong/lib/scoring.ts`; feed query in `components/posts/HomePostsList.tsx`; login mutation in the generated GraphQL schema).
-- App ID: `com.LessWrong.Reader`, Apple seed ID `H7D7784WHB` (repository owner's team).
+- App ID: `com.oxfrost.posterior`, Apple seed ID `H7D7784WHB` (repository owner's team).
 - TestFlight route: GitHub Actions on an Xcode 27 runner, following the owner's already-shipped ReMusic pipeline; no Codemagic.
 
 ## Product Principles
