@@ -1,0 +1,68 @@
+name: iOS CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "App/**"
+      - "Packages/**"
+      - "Tests/**"
+      - "project.yml"
+      - ".github/workflows/ios-ci.yml"
+  pull_request:
+    paths:
+      - "App/**"
+      - "Packages/**"
+      - "Tests/**"
+      - "project.yml"
+      - ".github/workflows/ios-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Show the available Apple toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | sed -n '1,70p'
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen version
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build and test on iPhone
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project LessWrongReader.xcodeproj \
+            -scheme LessWrongReader \
+            -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=latest' \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/TestResults.xcresult \
+            test | tee build/xcodebuild.log
+
+      - name: Upload the test result bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: |
+            build/TestResults.xcresult
+            build/xcodebuild.log

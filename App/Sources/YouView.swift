@@ -1,0 +1,149 @@
+import SwiftUI
+
+struct YouView: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var showLogin = false
+    @State private var showSignOut = false
+
+    var body: some View {
+        @Bindable var settings = app.settings
+
+        Form {
+            if let user = app.currentUser {
+                Section {
+                    HStack(spacing: 14) {
+                        LWMonogram(user: user, size: 56)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(user.name)
+                                .font(.headline)
+                                .foregroundStyle(Color.lwTextPrimary)
+                            if !user.handle.isEmpty {
+                                Text(user.handle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.lwTextSecondary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    LabeledContent("Karma", value: user.karma.map { String(format: "%.0f", $0) } ?? "—")
+                    LabeledContent("Posts", value: user.postCount.map(String.init) ?? "—")
+                }
+                .listRowBackground(Color.lwPaper)
+
+                Section {
+                    Button("Sign Out", role: .destructive) {
+                        showSignOut = true
+                    }
+                    .disabled(app.isSigningIn)
+                }
+                .listRowBackground(Color.lwPaper)
+            } else if app.isRestoringSession {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Checking your LessWrong session")
+                            .foregroundStyle(Color.lwTextSecondary)
+                    }
+                }
+                .listRowBackground(Color.lwPaper)
+            } else {
+                Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Your LessWrong account")
+                            .font(.headline)
+                            .foregroundStyle(Color.lwTextPrimary)
+                        Text("Read LessWrong without an account. Sign in to write drafts in your own LessWrong account.")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.lwTextSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            showLogin = true
+                        } label: {
+                            Text("Sign In")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 2)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.lwMoss)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .listRowBackground(Color.lwPaper)
+            }
+
+            Section {
+                Picker("Theme", selection: $settings.appearance) {
+                    ForEach(SettingsStore.Appearance.allCases) { appearance in
+                        Text(appearance.title).tag(appearance)
+                    }
+                }
+            } header: {
+                Text("Appearance")
+            } footer: {
+                Text("Uses LessWrong’s light and dark palette.")
+            }
+            .listRowBackground(Color.lwPaper)
+
+            Section {
+                Link("Source Code", destination: URL(string: "https://github.com/oldpengwin/Lesswrong-Reader")!)
+                Text("Version 0.1.0")
+                    .foregroundStyle(Color.lwTextSecondary)
+                Text("Made by Frost. Not affiliated with LessWrong.")
+                    .font(.footnote)
+                    .foregroundStyle(Color.lwTextSecondary)
+            } header: {
+                Text("About")
+            }
+            .listRowBackground(Color.lwPaper)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.lwPage.ignoresSafeArea())
+        .navigationTitle("You")
+        .sheet(isPresented: $showLogin) {
+            NavigationStack {
+                LoginView()
+            }
+        }
+        .confirmationDialog(
+            "Sign out of LessWrong?",
+            isPresented: $showSignOut,
+            titleVisibility: .visible
+        ) {
+            Button("Sign Out", role: .destructive) {
+                Task { await app.signOut() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes the saved session from this device.")
+        }
+        .alert(
+            "Couldn’t remove the session",
+            isPresented: Binding(
+                get: { app.authError != nil && !showLogin },
+                set: { if !$0 { app.clearAuthError() } }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                app.clearAuthError()
+            }
+        } message: {
+            Text(app.authError ?? "")
+        }
+    }
+}
+
+struct LWMonogram: View {
+    let user: LWUser
+    var size: CGFloat = 44
+
+    var body: some View {
+        Text(user.initials)
+            .font(.system(size: size * 0.34, weight: .semibold, design: .serif))
+            .foregroundStyle(Color.lwMoss)
+            .frame(width: size, height: size)
+            .background(Color.lwHighlight)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}

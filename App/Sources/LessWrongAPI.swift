@@ -1,0 +1,864 @@
+import Foundation
+
+actor LessWrongAPI {
+    static let defaultBaseURL = URL(string: "https://www.lesswrong.com")!
+    private static let maxResponseBytes = 8 * 1024 * 1024
+
+    private let session: URLSession
+    private let baseURL: URL
+    private let decoder: JSONDecoder
+    private let encoder: JSONEncoder
+    private var token: String?
+
+    init(
+        session: URLSession = LessWrongAPI.makeSession(),
+        baseURL: URL = LessWrongAPI.defaultBaseURL
+    ) {
+        self.session = session
+        self.baseURL = baseURL
+        self.decoder = LessWrongAPI.makeDecoder()
+        self.encoder = JSONEncoder()
+    }
+
+    static func makeSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 60
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        configuration.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: configuration)
+    }
+
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            guard let date = APIDate.parse(value) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid LessWrong date")
+            }
+            return date
+        }
+        return decoder
+    }
+
+    // MARK: - Session
+
+    func restoreToken() throws -> Bool {
+        do {
+            let stored = try Keychain.read()
+            token = stored
+            return stored != nil
+        } catch {
+            throw APIError.keychain
+        }
+    }
+
+    func forgetToken() throws {
+        do {
+            try Keychain.delete()
+            token = nil
+        } catch {
+            throw APIError.keychain
+        }
+    }
+
+    func signIn(username: String, password: String) async throws -> LWUser {
+        struct Variables: Encodable {
+            let username: String
+            let password: String
+        }
+        struct LoginPayload: Decodable {
+            let token: String?
+        }
+        struct Payload: Decodable {
+            let login: LoginPayload?
+        }
+
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.loginQuery,
+            variables: Variables(username: username, password: password),
+            attachToken: false,
+            requiresAuthentication: false
+        )
+        guard let newToken = payload.login?.token, !newToken.isEmpty else {
+            throw APIError.unauthorized
+        }
+
+        do {
+            try Keychain.save(newToken)
+        } catch {
+            throw APIError.keychain
+        }
+        token = newToken
+
+        guard let user = try await currentUser() else {
+            try? Keychain.delete()
+            token = nil
+            throw APIError.unauthorized
+        }
+        return user
+    }
+
+    func signOut() async throws -> Bool {
+        var remoteRevoked = false
+        if token != nil {
+            struct Payload: Decodable {
+                let logout: LoginPayload?
+            }
+            struct LoginPayload: Decodable {
+                let token: String?
+            }
+            do {
+                let _: Payload = try await execute(
+                    query: LessWrongAPI.logoutQuery,
+                    variables: EmptyVariables(),
+                    attachToken: true,
+                    requiresAuthentication: true
+                )
+                remoteRevoked = true
+            } catch {
+                remoteRevoked = false
+            }
+        }
+
+        do {
+            try Keychain.delete()
+            token = nil
+        } catch {
+            throw APIError.keychain
+        }
+        return remoteRevoked
+    }
+
+    func currentUser() async throws -> LWUser? {
+        struct Payload: Decodable {
+            let currentUser: LWUser?
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.currentUserQuery,
+            variables: EmptyVariables(),
+            attachToken: true,
+            requiresAuthentication: true
+        )
+        return payload.currentUser
+    }
+
+    // MARK: - Public reading
+
+    func posts(view: String, limit: Int, offset: Int = 0) async throws -> [LWPost] {
+        struct Variables: Encodable {
+            let view: String
+            let limit: Int
+            let offset: Int
+        }
+        struct Payload: Decodable {
+            let posts: PostsPayload
+        }
+        struct PostsPayload: Decodable {
+            let results: [LWPost]
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.feedQuery,
+            variables: Variables(view: view, limit: limit, offset: offset),
+            attachToken: true,
+            requiresAuthentication: false
+        )
+        return payload.posts.results
+    }
+
+    func userPosts(userID: String, limit: Int, offset: Int) async throws -> [LWPost] {
+        struct Variables: Encodable {
+            let userId: String
+            let limit: Int
+            let offset: Int
+        }
+        struct Payload: Decodable {
+            let posts: PostsPayload
+        }
+        struct PostsPayload: Decodable {
+            let results: [LWPost]
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.userPostsQuery,
+            variables: Variables(userId: userID, limit: limit, offset: offset),
+            attachToken: true,
+            requiresAuthentication: false
+        )
+        return payload.posts.results
+    }
+
+    func post(id: String) async throws -> LWPost {
+        struct Variables: Encodable {
+            let id: String
+        }
+        struct Result: Decodable {
+            let result: LWPost?
+        }
+        struct Payload: Decodable {
+            let post: Result?
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.postQuery,
+            variables: Variables(id: id),
+            attachToken: true,
+            requiresAuthentication: false
+        )
+        guard let post = payload.post?.result else { throw APIError.notFound }
+        return post
+    }
+
+    func comments(postID: String, limit: Int) async throws -> [LWComment] {
+        struct Variables: Encodable {
+            let postId: String
+            let limit: Int
+        }
+        struct Results: Decodable {
+            let results: [LWComment]
+        }
+        struct Payload: Decodable {
+            let comments: Results
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.commentsQuery,
+            variables: Variables(postId: postID, limit: limit),
+            attachToken: true,
+            requiresAuthentication: false
+        )
+        return payload.comments.results
+    }
+
+    func userProfile(slug: String) async throws -> LWUser {
+        struct Variables: Encodable {
+            let slug: String
+        }
+        struct Results: Decodable {
+            let results: [LWUser]
+        }
+        struct Payload: Decodable {
+            let users: Results
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.profileQuery,
+            variables: Variables(slug: slug),
+            attachToken: true,
+            requiresAuthentication: false
+        )
+        guard let user = payload.users.results.first else { throw APIError.notFound }
+        return user
+    }
+
+    func searchUsers(query: String) async throws -> [LWUser] {
+        struct Options: Encodable {
+            let emptyStringSearchResults: String
+        }
+        struct Params: Encodable {
+            let query: String
+            let hitsPerPage: Int
+        }
+        struct SearchQuery: Encodable {
+            let indexName: String
+            let params: Params
+        }
+        struct RequestBody: Encodable {
+            let options: Options
+            let queries: [SearchQuery]
+        }
+        struct Hit: Decodable {
+            let id: String?
+            let objectID: String?
+            let displayName: String?
+            let username: String?
+            let slug: String?
+            let karma: Double?
+            let bio: String?
+            let createdAt: Date?
+            let profileImageId: String?
+
+            enum CodingKeys: String, CodingKey {
+                case id = "_id"
+                case objectID
+                case displayName
+                case username
+                case slug
+                case karma
+                case bio
+                case createdAt
+                case profileImageId
+            }
+        }
+        struct Group: Decodable {
+            let hits: [Hit]
+        }
+
+        let trimmed = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        guard !trimmed.isEmpty else { return [] }
+        let body = RequestBody(
+            options: Options(emptyStringSearchResults: "default"),
+            queries: [SearchQuery(indexName: "users", params: Params(query: trimmed, hitsPerPage: 20))]
+        )
+
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/search"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(LessWrongAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        if let token { request.setValue(token, forHTTPHeaderField: "loginToken") }
+        request.httpBody = try encoder.encode(body)
+
+        let (data, response) = try await send(request)
+        try requireSuccessful(response: response, data: data)
+
+        let groups: [Group]
+        do {
+            groups = try decoder.decode([Group].self, from: data)
+        } catch {
+            throw APIError.malformedResponse
+        }
+
+        return groups.flatMap(\.hits).compactMap { hit in
+            guard let id = hit.id ?? hit.objectID else { return nil }
+            let slug = hit.slug
+            return LWUser(
+                id: id,
+                displayName: hit.displayName,
+                username: hit.username,
+                slug: slug,
+                pageUrl: slug.map { "https://www.lesswrong.com/users/\($0)" },
+                karma: hit.karma,
+                postCount: nil,
+                bio: hit.bio,
+                createdAt: hit.createdAt,
+                profileImageId: hit.profileImageId
+            )
+        }
+    }
+
+    // MARK: - Drafts
+
+    func drafts(limit: Int = 50, offset: Int = 0) async throws -> [LWPost] {
+        struct Variables: Encodable {
+            let limit: Int
+            let offset: Int
+        }
+        struct Results: Decodable {
+            let results: [LWPost]
+        }
+        struct Payload: Decodable {
+            let posts: Results
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.draftsQuery,
+            variables: Variables(limit: limit, offset: offset),
+            attachToken: true,
+            requiresAuthentication: true
+        )
+        return payload.posts.results
+    }
+
+    func createDraft(title: String, markdown: String) async throws -> LWPost {
+        struct Variables: Encodable {
+            let data: JSONValue
+        }
+        struct Payload: Decodable {
+            let createPost: PostOutput?
+        }
+        struct PostOutput: Decodable {
+            let data: LWPost?
+        }
+        let data = LessWrongAPI.draftData(title: title, markdown: markdown)
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.createDraftQuery,
+            variables: Variables(data: data),
+            attachToken: true,
+            requiresAuthentication: true
+        )
+        guard let post = payload.createPost?.data else { throw APIError.malformedResponse }
+        return post
+    }
+
+    func updateDraft(id: String, title: String, markdown: String) async throws -> LWPost {
+        struct Variables: Encodable {
+            let id: String
+            let data: JSONValue
+        }
+        struct Payload: Decodable {
+            let updatePost: PostOutput?
+        }
+        struct PostOutput: Decodable {
+            let data: LWPost?
+        }
+        let payload: Payload = try await execute(
+            query: LessWrongAPI.updateDraftQuery,
+            variables: Variables(id: id, data: LessWrongAPI.draftData(title: title, markdown: markdown)),
+            attachToken: true,
+            requiresAuthentication: true
+        )
+        guard let post = payload.updatePost?.data else { throw APIError.malformedResponse }
+        return post
+    }
+
+    private static func draftData(title: String, markdown: String) -> JSONValue {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .object([
+            "title": .string(cleanTitle.isEmpty ? "Untitled Draft" : cleanTitle),
+            "draft": .bool(true),
+            "contents": .object([
+                "originalContents": .object([
+                    "type": .string("markdown"),
+                    "data": .string(markdown),
+                ]),
+            ]),
+        ])
+    }
+
+    // MARK: - Transport
+
+    private struct EmptyVariables: Encodable {}
+
+    private struct GraphQLBody<Variables: Encodable>: Encodable {
+        let query: String
+        let variables: Variables
+    }
+
+    private struct GraphQLEnvelope<Payload: Decodable>: Decodable {
+        let data: Payload?
+        let errors: [GraphQLError]?
+    }
+
+    private struct GraphQLError: Decodable {
+        let extensions: Extensions?
+
+        struct Extensions: Decodable {
+            let code: String?
+        }
+    }
+
+    private func execute<Payload: Decodable, Variables: Encodable>(
+        query: String,
+        variables: Variables,
+        attachToken: Bool,
+        requiresAuthentication: Bool
+    ) async throws -> Payload {
+        if requiresAuthentication, token == nil {
+            throw APIError.unauthorized
+        }
+
+        var request = URLRequest(url: baseURL.appendingPathComponent("graphql"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(LessWrongAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        if attachToken, let token {
+            request.setValue(token, forHTTPHeaderField: "loginToken")
+        }
+        request.httpBody = try encoder.encode(GraphQLBody(query: query, variables: variables))
+
+        let (data, response) = try await send(request)
+        let envelope = try decodeGraphQL(Payload.self, statusCode: response.statusCode, data: data)
+        if let errors = envelope.errors, !errors.isEmpty {
+            throw LessWrongAPI.map(errors: errors)
+        }
+        guard let payload = envelope.data else { throw APIError.malformedResponse }
+        return payload
+    }
+
+    private func decodeGraphQL<Payload: Decodable>(
+        _ type: Payload.Type,
+        statusCode: Int,
+        data: Data
+    ) throws -> GraphQLEnvelope<Payload> {
+        // GraphQL servers return 400/422 for validation and resolver errors.
+        // Read the envelope before treating the HTTP status as the whole story.
+        if statusCode == 400 || statusCode == 422 {
+            if let envelope = try? decoder.decode(GraphQLEnvelope<Payload>.self, from: data),
+               let errors = envelope.errors, !errors.isEmpty {
+                throw LessWrongAPI.map(errors: errors)
+            }
+            throw APIError.validation
+        }
+
+        let envelope: GraphQLEnvelope<Payload>
+        do {
+            envelope = try decoder.decode(GraphQLEnvelope<Payload>.self, from: data)
+        } catch {
+            throw APIError.malformedResponse
+        }
+
+        switch statusCode {
+        case 200...299:
+            return envelope
+        case 401:
+            throw APIError.unauthorized
+        case 403:
+            throw APIError.forbidden
+        case 404:
+            throw APIError.notFound
+        case 429:
+            throw APIError.rateLimited
+        default:
+            throw APIError.server
+        }
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw APIError.malformedResponse }
+            guard data.count <= LessWrongAPI.maxResponseBytes else { throw APIError.responseTooLarge }
+            return (data, http)
+        } catch let error as APIError {
+            throw error
+        } catch is CancellationError {
+            throw APIError.cancelled
+        } catch let error as URLError {
+            throw LessWrongAPI.map(error)
+        } catch {
+            throw APIError.server
+        }
+    }
+
+    private func requireSuccessful(response: HTTPURLResponse, data: Data) throws {
+        guard response.statusCode >= 200, response.statusCode < 300 else {
+            switch response.statusCode {
+            case 400, 422:
+                if let payload = try? decoder.decode([String: String].self, from: data), payload["error"] != nil {
+                    throw APIError.validation
+                }
+                throw APIError.validation
+            case 401:
+                throw APIError.unauthorized
+            case 403:
+                throw APIError.forbidden
+            case 404:
+                throw APIError.notFound
+            case 429:
+                throw APIError.rateLimited
+            default:
+                throw APIError.server
+            }
+        }
+    }
+
+    private static func map(errors: [GraphQLError]) -> APIError {
+        for error in errors {
+            guard let code = error.extensions?.code?.uppercased() else { continue }
+            switch code {
+            case "UNAUTHENTICATED":
+                return .unauthorized
+            case "FORBIDDEN":
+                return .forbidden
+            case "BAD_USER_INPUT", "GRAPHQL_VALIDATION_FAILED":
+                return .validation
+            case "RATE_LIMIT_EXCEEDED":
+                return .rateLimited
+            default:
+                continue
+            }
+        }
+        return .validation
+    }
+
+    private static func map(_ error: URLError) -> APIError {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed:
+            return .offline
+        case .timedOut:
+            return .timedOut
+        case .cancelled:
+            return .cancelled
+        default:
+            return .server
+        }
+    }
+
+    private static let userAgent = "LessWrongReader/0.1 (iOS; +https://github.com/oldpengwin/Lesswrong-Reader)"
+
+    // MARK: - Queries
+
+    private static let loginQuery = """
+    mutation Login($username: String!, $password: String!) {
+      login(username: $username, password: $password) {
+        token
+      }
+    }
+    """
+
+    private static let logoutQuery = """
+    mutation Logout {
+      logout {
+        token
+      }
+    }
+    """
+
+    private static let currentUserQuery = """
+    query CurrentUser {
+      currentUser {
+        _id
+        displayName
+        username
+        slug
+        pageUrl
+        karma
+        postCount
+        bio
+        createdAt
+        profileImageId
+      }
+    }
+    """
+
+    private static let feedQuery = """
+    query Feed($view: String!, $limit: Int!, $offset: Int!) {
+      posts(input: {
+        terms: {
+          view: $view,
+          limit: $limit,
+          offset: $offset,
+          forum: true
+        }
+      }) {
+        results {
+          _id
+          title
+          slug
+          pageUrl
+          postedAt
+          modifiedAt
+          baseScore
+          commentCount
+          wordCount
+          readTimeMinutes
+          voteCount
+          isBookmarked
+          currentUserVote
+          draft
+          user {
+            _id
+            displayName
+            username
+            slug
+            pageUrl
+            karma
+            postCount
+          }
+          coauthors {
+            _id
+            displayName
+            username
+            slug
+          }
+          tags {
+            name
+            slug
+          }
+        }
+      }
+    }
+    """
+
+    private static let userPostsQuery = """
+    query UserPosts($userId: String!, $limit: Int!, $offset: Int!) {
+      posts(input: {
+        terms: {
+          view: "userPosts",
+          userId: $userId,
+          limit: $limit,
+          offset: $offset
+        }
+      }) {
+        results {
+          _id
+          title
+          slug
+          pageUrl
+          postedAt
+          modifiedAt
+          baseScore
+          commentCount
+          wordCount
+          readTimeMinutes
+          draft
+          user {
+            _id
+            displayName
+            username
+            slug
+          }
+          tags {
+            name
+            slug
+          }
+        }
+      }
+    }
+    """
+
+    private static let postQuery = """
+    query Post($id: String!) {
+      post(input: { selector: { _id: $id } }, allowNull: true) {
+        result {
+          _id
+          title
+          slug
+          pageUrl
+          postedAt
+          modifiedAt
+          baseScore
+          commentCount
+          wordCount
+          readTimeMinutes
+          voteCount
+          isBookmarked
+          currentUserVote
+          draft
+          user {
+            _id
+            displayName
+            username
+            slug
+            pageUrl
+            karma
+            postCount
+          }
+          coauthors {
+            _id
+            displayName
+            username
+            slug
+          }
+          tags {
+            name
+            slug
+          }
+          contents {
+            html
+            markdown
+            originalContents {
+              type
+            }
+          }
+        }
+      }
+    }
+    """
+
+    private static let commentsQuery = """
+    query Comments($postId: String!, $limit: Int!) {
+      comments(input: {
+        terms: {
+          view: "postCommentsTop",
+          postId: $postId
+        }
+      }, limit: $limit) {
+        results {
+          _id
+          contents {
+            html
+          }
+          user {
+            _id
+            displayName
+            username
+            slug
+          }
+          baseScore
+          postedAt
+        }
+      }
+    }
+    """
+
+    private static let profileQuery = """
+    query Profile($slug: String!) {
+      users(input: {
+        terms: {
+          view: "usersProfile",
+          slug: $slug
+        }
+      }, limit: 1) {
+        results {
+          _id
+          displayName
+          username
+          slug
+          pageUrl
+          karma
+          postCount
+          bio
+          createdAt
+          profileImageId
+        }
+      }
+    }
+    """
+
+    private static let draftsQuery = """
+    query Drafts($limit: Int!, $offset: Int!) {
+      posts(input: {
+        terms: {
+          view: "drafts",
+          limit: $limit,
+          offset: $offset
+        }
+      }) {
+        results {
+          _id
+          title
+          draft
+          postedAt
+          modifiedAt
+          contents {
+            html
+            markdown
+            originalContents {
+              type
+            }
+          }
+        }
+      }
+    }
+    """
+
+    private static let createDraftQuery = """
+    mutation CreateDraft($data: CreatePostDataInput!) {
+      createPost(data: $data) {
+        data {
+          _id
+          title
+          draft
+          modifiedAt
+          contents {
+            originalContents {
+              type
+            }
+          }
+        }
+      }
+    }
+    """
+
+    private static let updateDraftQuery = """
+    mutation UpdateDraft($id: String!, $data: UpdatePostDataInput!) {
+      updatePost(selector: {_id: $id}, data: $data) {
+        data {
+          _id
+          title
+          draft
+          modifiedAt
+          contents {
+            originalContents {
+              type
+            }
+          }
+        }
+      }
+    }
+    """
+}
