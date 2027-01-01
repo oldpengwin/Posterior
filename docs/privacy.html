@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Posterior — Privacy</title>
+<style>
+:root { color-scheme: light dark; --page:#F8F4EE; --paper:#fff; --ink:#1c1c1c; --muted:#626262; --accent:#426C46; }
+@media (prefers-color-scheme: dark) { :root { --page:#262626; --paper:#111; --ink:#eee; --muted:#b0b0b0; --accent:#869F8A; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--ink); font:19px/1.65 ui-serif,"New York",Georgia,serif; }
+main { max-width:720px; margin:0 auto; padding:48px 24px 96px; }
+h1 { font-family:"Iowan Old Style",Georgia,serif; font-size:2.2rem; line-height:1.15; }
+h2 { font-size:1.25rem; margin-top:2em; }
+p,li { color:var(--ink); }
+small,.meta { color:var(--muted); font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif; font-size:14px; }
+a { color:var(--accent); }
+nav { margin-bottom:32px; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif; font-size:15px; }
+</style>
+</head>
+<body>
+<main>
+<nav><a href="index.html">Posterior</a> · <a href="support.html">Support</a></nav>
+<h1>Privacy</h1>
+<p class="meta">Effective 1 January 2027</p>
+
+<p>Posterior is a local-first reader built by Frost. There is no Posterior account and no developer-operated server, database, or analytics account for this app.</p>
+
+<h2>What the app sends</h2>
+<p>Posterior sends requests directly from your device to the forum you selected — LessWrong, the EA Forum, or the Alignment Forum — and to image hosts referenced by content you open. Those requests are the app's normal reading, search, sign-in, and draft operations and are subject to the selected forum's own privacy policy. The developer does not receive copies of them.</p>
+<p>Signing in exchanges your email/username and password directly with the selected forum over HTTPS. The password is never stored by Posterior. Only the returned session token is kept in the iOS Keychain on this device.</p>
+
+<h2>What the app stores on your device</h2>
+<ul>
+<li>Your per-forum session token in the iOS Keychain.</li>
+<li>Cached feed results, saved/offline article archives, generated reader pages, and a local library index.</li>
+<li>Draft recovery copies and a local draft cache for drafts you create or sync. The selected forum remains the source of truth for signed-in drafts.</li>
+<li>Search/profile results while you use them.</li>
+<li>App settings: appearance, voice/speed/pitch, RSVP words per minute, noise type/volume/timer, and the selected forum.</li>
+</ul>
+
+<h2>What is not collected</h2>
+<ul>
+<li>No analytics, advertising identifiers, tracking, crash-reporting SDKs, or third-party analytics.</li>
+<li>No developer-held reading history, contacts, email address, or account list.</li>
+<li>No in-app purchases and no subscriptions.</li>
+</ul>
+
+<h2>Retention and deletion</h2>
+<p>Saved articles are kept for the window you chose (3, 7, or 30 days) and removed automatically when it ends. You can remove a saved copy at any time from Library. Deleting the app removes its local application data. Signing out clears the forum's session token from this device; drafts and locally saved copies are handled as described in the app.</p>
+
+<h2>Not affiliated</h2>
+<p>Posterior is independent and is not affiliated with LessWrong, the Centre for Effective Altruism, the EA Forum, the Alignment Forum, or Hacker News. Their names and marks belong to their respective owners.</p>
+
+<h2>Contact</h2>
+<p>Privacy questions or deletion requests can be raised at <a href="https://github.com/oldpengwin/Posterior/issues">github.com/oldpengwin/Posterior/issues</a>. Please do not include passwords or session tokens.</p>
+</main>
+</body>
+</html>
