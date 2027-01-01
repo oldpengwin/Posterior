@@ -84,15 +84,15 @@ enum EPUBImportError: Error, Equatable, Sendable {
         case .unsupportedFileType:
             return "Choose an .epub file."
         case .fileTooLarge(let maxBytes):
-            return "This EPUB is larger than \(Self.byteText(maxBytes)) and can’t be imported."
+            return "This EPUB is larger than \(Self.byteText(maxBytes)) and canâ€™t be imported."
         case .unreadableArchive:
-            return "This file isn’t a readable EPUB archive."
+            return "This file isnâ€™t a readable EPUB archive."
         case .tooManyEntries(let maxCount):
-            return "This EPUB contains more than \(maxCount) files and can’t be imported."
+            return "This EPUB contains more than \(maxCount) files and canâ€™t be imported."
         case .entryTooLarge(let maxBytes):
-            return "A file inside this EPUB is larger than \(Self.byteText(maxBytes)) and can’t be imported."
+            return "A file inside this EPUB is larger than \(Self.byteText(maxBytes)) and canâ€™t be imported."
         case .totalTooLarge(let maxBytes):
-            return "This EPUB expands to more than \(Self.byteText(maxBytes)) and can’t be imported."
+            return "This EPUB expands to more than \(Self.byteText(maxBytes)) and canâ€™t be imported."
         case .unsafeEntryPath:
             return "This EPUB contains an unsafe file path."
         case .duplicateEntry:
@@ -102,27 +102,27 @@ enum EPUBImportError: Error, Equatable, Sendable {
         case .missingPackage:
             return "This EPUB is missing its package document."
         case .malformedPackage:
-            return "This EPUB’s package metadata is broken."
+            return "This EPUBâ€™s package metadata is broken."
         case .encryptedContent:
             return "This EPUB is encrypted or DRM-protected. Only DRM-free books can be imported."
         case .fixedLayout:
             return "This EPUB uses a fixed page layout. Only reflowable books can be imported."
         case .tooManyChapters(let maxCount):
-            return "This EPUB has more than \(maxCount) chapters and can’t be imported."
+            return "This EPUB has more than \(maxCount) chapters and canâ€™t be imported."
         case .missingContent:
-            return "This EPUB’s reading order points to a missing chapter."
+            return "This EPUBâ€™s reading order points to a missing chapter."
         case .malformedContent:
             return "A chapter in this EPUB could not be read."
         case .chapterTooLarge(let maxBytes):
-            return "A chapter in this EPUB is larger than \(Self.byteText(maxBytes)) and can’t be imported."
+            return "A chapter in this EPUB is larger than \(Self.byteText(maxBytes)) and canâ€™t be imported."
         case .tooManyImageReferences(let maxCount):
-            return "This EPUB references more than \(maxCount) images and can’t be imported."
+            return "This EPUB references more than \(maxCount) images and canâ€™t be imported."
         case .tooManyImageElements(let maxCount):
-            return "A chapter in this EPUB contains more than \(maxCount) images and can’t be imported."
+            return "A chapter in this EPUB contains more than \(maxCount) images and canâ€™t be imported."
         case .tooManyHTMLElements(let maxCount):
-            return "A chapter in this EPUB contains more than \(maxCount) elements and can’t be imported."
+            return "A chapter in this EPUB contains more than \(maxCount) elements and canâ€™t be imported."
         case .contentTooLarge(let maxBytes):
-            return "This EPUB’s text is larger than \(Self.byteText(maxBytes)) after preparation and can’t be imported."
+            return "This EPUBâ€™s text is larger than \(Self.byteText(maxBytes)) after preparation and canâ€™t be imported."
         case .noReadableContent:
             return "This EPUB has no XHTML chapters to read."
         }
@@ -168,7 +168,7 @@ actor EPUBImporter {
         "font/woff2",
     ]
 
-    private let limits: EPUBImportLimits
+    nonisolated private let limits: EPUBImportLimits
 
     init(limits: EPUBImportLimits = .standard) {
         self.limits = limits
@@ -317,7 +317,7 @@ actor EPUBImporter {
         min(limits.maxEntryBytes, Self.metadataByteCap)
     }
 
-    private func readEntry(
+    nonisolated private func readEntry(
         _ entry: Entry,
         from archive: Archive,
         maxBytes: Int,
@@ -781,7 +781,7 @@ actor EPUBImporter {
         return EPUBImport(document: document, images: imageState.images)
     }
 
-    private func imageMarker(
+    nonisolated private func imageMarker(
         for rawSource: String,
         chapterPath: String,
         archive: Archive,
@@ -848,7 +848,7 @@ actor EPUBImporter {
         return marker
     }
 
-    private func nextImageMarker(_ state: inout EPUBImageState) throws -> String {
+    nonisolated private func nextImageMarker(_ state: inout EPUBImageState) throws -> String {
         guard state.nextIndex < limits.maxImageReferences else {
             throw EPUBImportError.tooManyImageReferences(maxCount: limits.maxImageReferences)
         }
@@ -857,7 +857,7 @@ actor EPUBImporter {
         return marker
     }
 
-    private func missingMarker(
+    nonisolated private func missingMarker(
         for key: String,
         state: inout EPUBImageState
     ) throws -> String {
@@ -869,7 +869,7 @@ actor EPUBImporter {
         return marker
     }
 
-    private func decodeText(_ data: Data) -> String? {
+    nonisolated private func decodeText(_ data: Data) -> String? {
         if data.count >= 3,
            data[data.startIndex] == 0xEF,
            data[data.startIndex + 1] == 0xBB,
@@ -888,7 +888,7 @@ actor EPUBImporter {
 
     /// Resolves an archive-relative reference without touching the filesystem.
     /// `relativeTo` is a directory, not a file path.
-    private func normalizeArchivePath(_ reference: String, relativeTo baseDirectory: String?) throws -> String {
+    nonisolated private func normalizeArchivePath(_ reference: String, relativeTo baseDirectory: String?) throws -> String {
         var value = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         if let end = value.firstIndex(where: { $0 == "#" || $0 == "?" }) {
             value = String(value[..<end])
@@ -942,7 +942,7 @@ actor EPUBImporter {
         return components.joined(separator: "/")
     }
 
-    private func directory(of path: String) -> String? {
+    nonisolated private func directory(of path: String) -> String? {
         guard let slash = path.lastIndex(of: "/") else { return nil }
         return String(path[..<slash])
     }
