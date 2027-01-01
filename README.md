@@ -27,7 +27,7 @@ Hacker News is on the evaluation list, not enabled. It is a link/comment-first m
 
 No account is created with Posterior. The developer operates no server, database, or analytics account for the app. The app reads and writes only what you choose, on your device.
 
-Read the full [privacy policy](docs/privacy.html) and [support page](docs/support.html).
+Read the full [privacy policy](docs/privacy.html) and [support page](docs/support.html). The working compliance register, with sources and open controls, is [COMPLIANCE.md](COMPLIANCE.md); third-party licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Build
 
