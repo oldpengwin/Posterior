@@ -1,15 +1,13 @@
 import XCTest
 
 final class ScreenshotTests: XCTestCase {
-    private let app = XCUIApplication()
-
-    override func setUpWithError() throws {
+    @MainActor
+    func testCaptureAppStoreScreenshots() throws {
+        let app = XCUIApplication()
         continueAfterFailure = false
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
         app.launch()
-    }
 
-    func testCaptureAppStoreScreenshots() throws {
         XCTAssertTrue(app.otherElements["homeScreen"].waitForExistence(timeout: 60), "home did not appear")
         let firstPost = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
         XCTAssertTrue(firstPost.waitForExistence(timeout: 60), "LessWrong feed did not load")
@@ -18,13 +16,13 @@ final class ScreenshotTests: XCTestCase {
         let picker = app.segmentedControls["forumPicker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 10), "source picker missing")
         picker.buttons["EA Forum"].tap()
-        waitForFeed(picker.buttons["EA Forum"])
+        waitForFeed(picker.buttons["EA Forum"], app: app)
         capture("02-home-ea")
         picker.buttons["Alignment"].tap()
-        waitForFeed(picker.buttons["Alignment"])
+        waitForFeed(picker.buttons["Alignment"], app: app)
         capture("03-home-alignment")
         picker.buttons["LessWrong"].tap()
-        waitForFeed(picker.buttons["LessWrong"])
+        waitForFeed(picker.buttons["LessWrong"], app: app)
 
         let post = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
         XCTAssertTrue(post.waitForExistence(timeout: 30), "LessWrong feed did not return")
@@ -45,7 +43,8 @@ final class ScreenshotTests: XCTestCase {
         capture("07-you")
     }
 
-    private func waitForFeed(_ button: XCUIElement) {
+    @MainActor
+    private func waitForFeed(_ button: XCUIElement, app: XCUIApplication) {
         XCTAssertTrue(button.waitForExistence(timeout: 10), "forum tab missing")
         let deadline = Date().addingTimeInterval(45)
         while Date() < deadline {
@@ -55,6 +54,7 @@ final class ScreenshotTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2))
     }
 
+    @MainActor
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
