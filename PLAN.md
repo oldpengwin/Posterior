@@ -4,56 +4,63 @@ Updated 2027-01-01.
 
 ## Goal
 
-Ship a native iPhone/iPad LessWrong client to TestFlight, open source, local-first, with the complete reading/offline/audio/RSVP/library feature set. The acceptance check is a TestFlight build that launched, plus a repository a stranger can clone.
+Ship Posterior, an open-source native iPhone/iPad multi-forum reader for LessWrong, the EA Forum, and the Alignment Forum, to TestFlight. The acceptance check is a TestFlight build that launches, plus a public repository a stranger can clone, build, and inspect.
 
 ## Constraints
 
-- iOS/iPadOS 18.0 minimum; compatible with iOS 27.
-- Apple HIG.
-- LessWrong's own UI language, not a new brand world.
+- iOS/iPadOS 18.0 minimum; forward-compatible with iOS 27.
+- Apple HIG, native tab bar and native controls.
+- Each forum keeps its own visual language and account.
 - No developer backend, analytics, ads, or in-app purchases.
-- The reader's own account and data.
+- The reader’s own account and data; no developer-held credentials or reading history.
 - Free and open source.
 - TestFlight delivery with GitHub CLI and GitHub Actions; no Codemagic.
+- App name and app mark: Posterior, using the supplied stacked-scrolls mark.
 
 ## Steps
 
-1. **Green-light the delivery route.** GitHub repo exists and is public; App ID exists; API/GraphQL access verified; Xcode 27 runner label confirmed.
-   - Check: `gh repo view oldpengwin/Posterior` returns public; `com.oxfrost.posterior` lookup returns `W7V32HXMKK`.
-2. **Write product and design contracts.** PRODUCT.md, DESIGN.md, license, repository basics.
-   - Check: all three files exist; design tokens match the live site values.
-3. **Build pure Swift core.** Hot ranking, expiry policy, RSVP timing/tokenization, narration segmentation, archive metadata.
+1. **Green-light delivery.** Public repo, App ID, API/GraphQL access, CI runner route, and App Store Connect permissions.
+   - Check: repo `oldpengwin/Posterior` is public; App ID `com.oxfrost.posterior` exists; TestFlight route known.
+2. **Product and design contracts.** PRODUCT.md, DESIGN.md, licence, repository basics.
+   - Check: source palettes and type match the live LessWrong, EA Forum, and Alignment Forum UIs.
+3. **Pure Swift core.** Open-source hot ranking, 3/7/30-day expiry, RSVP timing, narration segmentation, archive metadata.
    - Check: `swift test` in `Packages/PosteriorCore` passes and a deliberately failing test proves the harness.
-4. **Build network/auth layer.** GraphQL client, login mutation, keychain token, user/post/comment/profile/draft queries, bounded errors.
+4. **Network and auth layer.** Per-forum GraphQL hosts, login mutation, per-forum Keychain token, user/post/comment/profile/draft queries, bounded errors.
    - Check: Xcode unit tests decode live-shaped fixtures; token never enters logs or UserDefaults.
-5. **Build storage and offline.** Compressed HTML/text archives, image download and resize, 72-hour expiry, notifications, background cleanup, feed cache.
+5. **Storage and offline.** Compressed HTML/text archives, image download and resize, chosen-window expiry, notifications, background cleanup, feed cache.
    - Check: core expiry tests pass; Xcode test measures archive compression and rejects path traversal.
-6. **Build reader UI.** Tabs, feed, post WebKit reader, comments, profiles, search, library, drafts, settings, login.
-   - Check: simulator launch survives; screenshots of home/post/library in light, dark, and iPad.
-7. **Build audio and RSVP.** Background TTS with lock-screen controls and three display modes; RSVP; noise generator/feature.
-   - Check: verbatim unit tests for timing; simulator screenshot of narration and RSVP; Info.plist audio mode verified.
-8. **Build EPUB import.** DRM-free reflowable EPUB parsing, path traversal refusal, cap enforcement, reader rendering.
+6. **Reader UI.** Native tab bar, source switcher, per-source feeds, WebKit reader, comments, profiles, search, shared library, per-source drafts, settings, login.
+   - Check: simulator launch survives; screenshots of the three source surfaces, article, library, and iPad.
+7. **Audio and RSVP.** Background TTS with lock-screen controls and Text/Focus/Captions; RSVP; white/grey/brown noise.
+   - Check: timing tests; simulator screenshot of narration and RSVP; `UIBackgroundModes` audio verified.
+8. **EPUB import.** DRM-free reflowable EPUB parsing, path traversal refusal, cap enforcement, reader rendering.
    - Check: fixture EPUB round-trip test; hostile archive test rejects.
-9. **Build delivery pipeline.** XcodeGen project, AppStore export, TestFlight workflow, App Store Connect metadata, signing material, TestFlight group.
-   - Check: GitHub Actions archive + export + upload succeeds; `asc` returns VALID build.
-10. **Verify and close.** CI tests, simulator screenshots, App Store Connect build state, README and privacy/support pages, independent security review.
-    - Check: TestFlight build appears in the internal group; repository contains no secrets; `task_review.py --phase review` passes.
+9. **Delivery pipeline.** XcodeGen project, App Store export, TestFlight workflow, App Store Connect metadata, signing material, TestFlight group.
+   - Check: archive + export + upload succeeds; `asc` returns a valid build.
+10. **Verify and close.** CI tests, simulator screenshots, App Store Connect build state, README and privacy/support pages, independent review.
+    - Check: TestFlight build appears in the internal group; repository contains no secrets; review gate passes.
 
 ## Current evidence (measured)
 
-- GitHub repository: public, `https://github.com/oldpengwin/Posterior`.
-- GitHub account identity: `oldpengwin` / display name “Frost (pengwin)”, user id 271764855.
-- App ID: `W7V32HXMKK`, `com.oxfrost.posterior`, universal, seed `H7D7784WHB`.
-- App Store Connect API key: `whoami` returned `{"ok": true, "bundle_ids": 5}`.
-- Live GraphQL: `posts`, `post`, `users`, `comments`, `currentUser` selectors exist; login mutation returned by schema; public `posts` query returned real data.
-- Ranking source: `packages/lesswrong/lib/scoring.ts` uses `Math.round((baseScore / Math.pow(ageInHours + 2, 1.15))*1e6)/1e6` for the classic HN score.
-- Site palette: page `#F8F4EE` / `#262626`; paper `#fff` / `#000`; primary `#5F9B65`; link `#327E09` / `#788E6A`.
-- Xcode 27 is GA on GitHub via runner label `xcode-27` (annex issue 15397); stable `macos-26` image currently lists Xcode 26.6 and iOS 26.5.
-- TestFlight route: `macos-15-intel` / Xcode 26 / manual distribution signing in the owner's ReMusic repo; no Mac on desk.
+- Repository: public, `https://github.com/oldpengwin/Posterior`.
+- App ID: `com.oxfrost.posterior`; App Store Connect resource id `U7L6K3H9YT`; seed `H7D7784WHB`.
+- Bundle identifier in project: `com.oxfrost.posterior`; test bundle `com.oxfrost.posterior.tests`.
+- Distribution certificate available for the team: `H574H7VC24`, Apple Distribution: Ayaz Zaman, expires 2027-11-15.
+- App Store Connect API blocks app-record creation (`posts /v1/apps` returned 403 `FORBIDDEN_ERROR`, allowed operations GET/UPDATE only). The app record must be created in App Store Connect.
+- GitHub account: `oldpengwin` / “Frost (pengwin)”, user id 271764855.
+- CI: GitHub Actions. The fast route is `macos-15-intel` + Xcode 26 with an automatically chosen iPhone simulator. Earlier `macos-26` runs took 5m30s with Xcode 26.6; the `xcode-27` label queued without allocation.
+- Core: 33 tests pass on Windows Swift 6.3.
+- Live source evidence: LessWrong GraphQL public queries and login mutation; EA Forum and Alignment Forum source UIs inspected in Chrome on 2027-01-01.
+- Ranking source: `ForumMagnum/ForumMagnum` `packages/lesswrong/lib/scoring.ts`; classic HN decay `baseScore / (ageInHours + 2)^1.15`.
+- Source palettes: LessWrong `#F8F4EE`/`#262626` page, `#426C46` moss; EA Forum `#F7F8FA` page, `#0C8799` teal; Alignment Forum `#F8F5EE` page, `#4250B1` indigo.
+- App mark: supplied 1254 px master in `Brand/Posterior-Mark-Source.png`; app icon and `PosteriorMark` imageset generated by `tools/make_icon.py`.
+- Noise loops: generated from `tools/make_noise.py`; white, inverse-A grey, brown; 12 s, 22.05 kHz mono.
+- App Store Connect API key can read App Store Connect, create bundle IDs, and inspect certificates. It cannot create app records.
 
 ## Open facts to verify in the build
 
-- Draft revision submission exact type conversion (markdown vs HTML) — verify by code reading; live draft write needs the owner's credentials.
-- Profile directory search provider — confirm whether LessWrong's GraphQL has a native path or the search route must be used.
-- App Store Connect certificate availability and profile creation.
-- Real TTS background behavior on iPhone hardware; the simulator cannot prove locked-screen audio.
+- Full Xcode compile of the current multi-forum/audio slice.
+- Real locked-screen TTS and noise behavior on iPhone hardware; the simulator cannot prove background audio.
+- Draft creation against the live EA Forum and Alignment Forum accounts; the existing LessWrong draft write path is the reference.
+- App Store record creation (external to the API key) and final distribution provisioning profile.
+- EA/AF read endpoints from the app’s URLSession on the owner’s network; the browser-verified UIs are the visual reference.

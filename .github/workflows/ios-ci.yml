@@ -49,10 +49,15 @@ jobs:
 
       - name: Install XcodeGen
         run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
-          fi
-          xcodegen version
+          set -euo pipefail
+          curl -L --fail --retry 3 -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          rm -rf /tmp/xcodegen
+          unzip -q /tmp/xcodegen.zip -d /tmp
+          mkdir -p "$HOME/.local/xcodegen"
+          PREFIX="$HOME/.local/xcodegen" /tmp/xcodegen/install.sh
+          echo "$HOME/.local/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/xcodegen/bin/xcodegen" version
 
       - name: Generate the Xcode project
         run: xcodegen generate
