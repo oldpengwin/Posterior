@@ -13,10 +13,13 @@ final class AppEnvironment {
     let storage: ReaderStorage
     let library: LibraryStore
     let drafts: DraftsStore
+    let narration: NarrationController
 
+    var selectedForum: Forum
     var currentUser: LWUser?
     var isRestoringSession = true
     var isSigningIn = false
+    var isSwitchingForum = false
     var authError: String?
     var signOutNotice: String?
     var readerError: String?
@@ -26,18 +29,76 @@ final class AppEnvironment {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.settings = SettingsStore(defaults: defaults)
-        let api = ForumAPI()
+        let settings = SettingsStore(defaults: defaults)
+        self.settings = settings
+        let forum = Forum(rawValue: defaults.string(forKey: Keys.selectedForum) ?? "") ?? .lessWrong
+        self.selectedForum = forum
+        let api = ForumAPI(forum: forum)
         let storage = ReaderStorage()
         self.api = api
         self.feed = FeedStore(api: api)
         self.storage = storage
         self.library = LibraryStore(storage: storage)
-        self.drafts = DraftsStore(api: api, storage: storage)
+        self.drafts = DraftsStore(api: api, storage: storage, forum: forum)
+        self.narration = NarrationController(settings: settings)
     }
 
     var isSignedIn: Bool {
         currentUser != nil
+    }
+
+    func selectForum(_ forum: Forum) async {
+        guard forum != selectedForum, !isSwitchingForum else { return }
+        isSwitchingForum = true
+        defer { isSwitchingForum = false }
+
+        selectedForum = forum
+        defaults.set(forum.rawValue, forKey: Keys.selectedForum)
+        feed.reset()
+        currentUser = nil
+        authError = nil
+        signOutNotice = nil
+        isRestoringSession = true
+        defer { isRestoringSession = false }
+
+        if let data = defaults.data(forKey: cacheKey(forum)),
+           let cached = try? JSONDecoder().decode(LWUser.self, from: data) {
+            currentUser = cached
+        }
+
+        do {
+            let hasToken = try await api.setForum(forum)
+            await drafts.switchForum(forum)
+            if hasToken {
+                do {
+                    if let user = try await api.currentUser() {
+                        currentUser = user
+                        cache(user, forum: forum)
+                    } else {
+                        try await api.forgetToken()
+                        currentUser = nil
+                        clearCachedUser(forum: forum)
+                    }
+                } catch APIError.unauthorized {
+                    try? await api.forgetToken()
+                    currentUser = nil
+                    clearCachedUser(forum: forum)
+                } catch APIError.forbidden {
+                    currentUser = nil
+                    clearCachedUser(forum: forum)
+                } catch {
+                    // Keep the cached identity when the device is offline.
+                }
+            } else {
+                currentUser = nil
+                clearCachedUser(forum: forum)
+            }
+        } catch {
+            authError = APIError.keychain.userMessage
+        }
+
+        await drafts.load(authenticated: currentUser != nil)
+        await feed.load(mode: feed.mode)
     }
 
     func bootstrap() async {
@@ -58,35 +119,39 @@ final class AppEnvironment {
             }
         }
 
-        if let data = defaults.data(forKey: Keys.cachedUser) {
+        if let data = defaults.data(forKey: cacheKey(selectedForum)) {
             if let cached = try? JSONDecoder().decode(LWUser.self, from: data) {
                 currentUser = cached
             } else {
-                defaults.removeObject(forKey: Keys.cachedUser)
+                defaults.removeObject(forKey: cacheKey(selectedForum))
             }
         }
 
         do {
             let hasToken = try await api.restoreToken()
-            guard hasToken else { return }
+            guard hasToken else {
+                currentUser = nil
+                clearCachedUser(selectedForum)
+                return
+            }
             do {
                 if let user = try await api.currentUser() {
                     currentUser = user
-                    cache(user)
+                    cache(user, forum: selectedForum)
                 } else {
                     try await api.forgetToken()
                     currentUser = nil
-                    clearCachedUser()
+                    clearCachedUser(selectedForum)
                     await drafts.reset()
                 }
             } catch APIError.unauthorized {
                 try? await api.forgetToken()
                 currentUser = nil
-                clearCachedUser()
+                clearCachedUser(selectedForum)
                 await drafts.reset()
             } catch APIError.forbidden {
                 currentUser = nil
-                clearCachedUser()
+                clearCachedUser(selectedForum)
                 await drafts.reset()
             } catch {
                 // Keep the cached identity when the device is offline. The next
@@ -104,11 +169,11 @@ final class AppEnvironment {
         signOutNotice = nil
 
         guard !trimmedUsername.isEmpty else {
-            authError = "Enter your LessWrong email or username."
+            authError = "Enter your \(selectedForum.accountName) email or username."
             return false
         }
         guard !password.isEmpty else {
-            authError = "Enter your LessWrong password."
+            authError = "Enter your \(selectedForum.accountName) password."
             return false
         }
 
@@ -118,7 +183,8 @@ final class AppEnvironment {
         do {
             let user = try await api.signIn(username: trimmedUsername, password: password)
             currentUser = user
-            cache(user)
+            cache(user, forum: selectedForum)
+            await drafts.load(authenticated: true)
             return true
         } catch let error as APIError {
             switch error {
@@ -141,11 +207,11 @@ final class AppEnvironment {
         do {
             let remoteRevoked = try await api.signOut()
             currentUser = nil
-            clearCachedUser()
+            clearCachedUser(selectedForum)
             await drafts.reset()
             signOutNotice = remoteRevoked
                 ? nil
-                : "Signed out on this device. LessWrong could not be reached to revoke the session."
+                : "Signed out on this device. \(selectedForum.accountName) could not be reached to revoke the session."
         } catch {
             authError = "The saved session could not be removed from this device."
         }
@@ -155,17 +221,21 @@ final class AppEnvironment {
         authError = nil
     }
 
-    private func cache(_ user: LWUser) {
+    private func cacheKey(_ forum: Forum) -> String {
+        "cachedUser.\(forum.rawValue)"
+    }
+
+    private func cache(_ user: LWUser, forum: Forum) {
         if let data = try? JSONEncoder().encode(user) {
-            defaults.set(data, forKey: Keys.cachedUser)
+            defaults.set(data, forKey: cacheKey(forum))
         }
     }
 
-    private func clearCachedUser() {
-        defaults.removeObject(forKey: Keys.cachedUser)
+    private func clearCachedUser(_ forum: Forum) {
+        defaults.removeObject(forKey: cacheKey(forum))
     }
 
     private enum Keys {
-        static let cachedUser = "cachedUser"
+        static let selectedForum = "selectedForum"
     }
 }

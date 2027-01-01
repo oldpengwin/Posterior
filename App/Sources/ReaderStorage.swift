@@ -260,19 +260,26 @@ actor ReaderStorage {
 
     // MARK: - Draft recovery
 
-    func loadDrafts() throws -> [DraftRecord] {
-        let url = draftsRoot.appendingPathComponent("drafts.json")
+    private func draftsURL(for forum: Forum) -> URL {
+        if forum == .lessWrong {
+            return draftsRoot.appendingPathComponent("drafts.json")
+        }
+        return draftsRoot.appendingPathComponent("drafts-\(forum.rawValue).json")
+    }
+
+    func loadDrafts(for forum: Forum) throws -> [DraftRecord] {
+        let url = draftsURL(for: forum)
         guard fileManager.fileExists(atPath: url.path) else { return [] }
         return try JSONDecoder().decode([DraftRecord].self, from: Data(contentsOf: url))
     }
 
-    func saveDrafts(_ drafts: [DraftRecord]) throws {
+    func saveDrafts(_ drafts: [DraftRecord], for forum: Forum) throws {
         let data = try JSONEncoder().encode(drafts)
-        try data.write(to: draftsRoot.appendingPathComponent("drafts.json"), options: .atomic)
+        try data.write(to: draftsURL(for: forum), options: .atomic)
     }
 
-    func clearDrafts() throws {
-        let url = draftsRoot.appendingPathComponent("drafts.json")
+    func clearDrafts(for forum: Forum) throws {
+        let url = draftsURL(for: forum)
         if fileManager.fileExists(atPath: url.path) {
             try fileManager.removeItem(at: url)
         }

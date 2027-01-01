@@ -69,7 +69,7 @@ struct YouView: View {
                 Section {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text("Checking your LessWrong session")
+                        Text("Checking your \(app.selectedForum.accountName) session")
                             .foregroundStyle(Color.lwTextSecondary)
                     }
                 }
@@ -77,10 +77,10 @@ struct YouView: View {
             } else {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Your LessWrong account")
+                        Text("Your \(app.selectedForum.accountName) account")
                             .font(.headline)
                             .foregroundStyle(Color.lwTextPrimary)
-                        Text("Read LessWrong without an account. Sign in to write drafts in your own LessWrong account.")
+                        Text("Read \(app.selectedForum.accountName) without an account. Sign in to write drafts in your own \(app.selectedForum.accountName) account.")
                             .font(.subheadline)
                             .foregroundStyle(Color.lwTextSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -92,7 +92,7 @@ struct YouView: View {
                                 .padding(.vertical, 2)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.lwMoss)
+                        .tint(app.selectedForum.theme.primary)
                     }
                     .padding(.vertical, 6)
                 }
@@ -117,7 +117,7 @@ struct YouView: View {
             } header: {
                 Text("Appearance")
             } footer: {
-                Text("Uses LessWrong’s light and dark palette.")
+                Text("Uses each forum’s light and dark palette.")
             }
             .listRowBackground(Color.lwPaper)
 
@@ -142,7 +142,7 @@ struct YouView: View {
             }
         }
         .confirmationDialog(
-            "Sign out of LessWrong?",
+            "Sign out of \(app.selectedForum.accountName)?",
             isPresented: $showSignOut,
             titleVisibility: .visible
         ) {

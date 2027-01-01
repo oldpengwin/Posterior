@@ -8,6 +8,7 @@ struct CommentsView: View {
     let postID: String
     let postTitle: String
     let sourceURL: String?
+    let forum: Forum
 
     @State private var pageURL: URL?
     @State private var pageRequestID = UUID()
@@ -37,7 +38,7 @@ struct CommentsView: View {
                 ContentUnavailableView(
                     "No comments yet",
                     systemImage: "bubble.right",
-                    description: Text("This post has no comments on LessWrong.")
+                    description: Text("This post has no comments on \(app.selectedForum.accountName).")
                 )
             } else if webViewFailed {
                 ContentUnavailableView {
@@ -102,6 +103,7 @@ struct CommentsView: View {
 
             let document = ReaderDocument(
                 id: "comments-\(postID)",
+                forum: forum,
                 title: "Comments",
                 context: "On \(postTitle)",
                 author: "",

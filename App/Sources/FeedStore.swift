@@ -29,6 +29,15 @@ final class FeedStore {
         await load(mode: mode)
     }
 
+    func reset() {
+        generation += 1
+        posts = []
+        hasLoaded = false
+        loadedMode = nil
+        isLoading = false
+        errorMessage = nil
+    }
+
     func load(mode requestedMode: FeedMode) async {
         generation += 1
         let currentGeneration = generation

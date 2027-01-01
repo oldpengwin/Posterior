@@ -7,9 +7,8 @@ enum KeychainError: Error, Sendable {
 
 enum Keychain {
     private static let service = "com.oxfrost.posterior.auth"
-    private static let account = "loginToken"
 
-    private static var baseQuery: [String: Any] {
+    private static func baseQuery(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -17,9 +16,9 @@ enum Keychain {
         ]
     }
 
-    static func save(_ token: String) throws {
+    static func save(_ token: String, account: String) throws {
         let data = Data(token.utf8)
-        let query = baseQuery
+        let query = baseQuery(account: account)
         let update: [String: Any] = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
 
@@ -34,8 +33,8 @@ enum Keychain {
         }
     }
 
-    static func read() throws -> String? {
-        var query = baseQuery
+    static func read(account: String) throws -> String? {
+        var query = baseQuery(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -54,8 +53,8 @@ enum Keychain {
         }
     }
 
-    static func delete() throws {
-        let status = SecItemDelete(baseQuery as CFDictionary)
+    static func delete(account: String) throws {
+        let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainError.unhandled(status)
         }

@@ -53,7 +53,7 @@ struct ProfileView: View {
                         NavigationLink {
                             PostDetailView(postID: post.id, initialPost: post)
                         } label: {
-                            PostRow(post: post)
+                            PostRow(post: post, theme: app.selectedForum.theme)
                         }
                         .buttonStyle(.plain)
                         .listRowInsets(EdgeInsets())

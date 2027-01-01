@@ -53,7 +53,7 @@ struct DraftEditorView: View {
             }
 
             if needsConversionWarning {
-                Text("This draft uses LessWrong’s rich-text editor. Saving here rewrites it as Markdown.")
+                Text("This draft uses \(app.drafts.forum.accountName)’s rich-text editor. Saving here rewrites it as Markdown.")
                     .font(.caption)
                     .foregroundStyle(Color.lwTextSecondary)
                     .padding(.horizontal, 18)
@@ -129,7 +129,7 @@ struct DraftEditorView: View {
         if saved {
             dismiss()
         } else {
-            errorMessage = app.drafts.errorMessage ?? "The draft could not be saved to LessWrong."
+            errorMessage = app.drafts.errorMessage ?? "The draft could not be saved to \(app.drafts.forum.accountName)."
         }
     }
 }

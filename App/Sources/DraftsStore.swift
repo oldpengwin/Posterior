@@ -31,11 +31,14 @@ final class DraftsStore {
     var errorMessage: String?
     var syncWarning: String?
 
+    private(set) var forum: Forum
     private var localSaveTask: Task<Void, Never>?
+    private var generation = 0
 
-    init(api: ForumAPI, storage: ReaderStorage) {
+    init(api: ForumAPI, storage: ReaderStorage, forum: Forum) {
         self.api = api
         self.storage = storage
+        self.forum = forum
     }
 
     func record(for id: UUID) -> DraftRecord? {
@@ -45,33 +48,57 @@ final class DraftsStore {
     func load(authenticated: Bool) async {
         guard !isLoading else { return }
         isLoading = true
-        defer { isLoading = false }
+        generation += 1
+        let currentGeneration = generation
         errorMessage = nil
         syncWarning = nil
 
         do {
-            drafts = try await storage.loadDrafts()
+            let local = try await storage.loadDrafts(for: forum)
+            guard currentGeneration == generation else { return }
+            drafts = local
         } catch {
+            guard currentGeneration == generation else { return }
             errorMessage = "Draft recovery data could not be read."
         }
 
-        guard authenticated else {
-            hasLoaded = true
-            return
+        guard currentGeneration == generation else { return }
+        if authenticated {
+            do {
+                let serverDrafts = try await api.drafts(limit: 200, offset: 0)
+                guard currentGeneration == generation else { return }
+                merge(serverDrafts)
+                try await storage.saveDrafts(drafts, for: forum)
+                guard currentGeneration == generation else { return }
+            } catch let error as APIError {
+                guard currentGeneration == generation else { return }
+                syncWarning = "Couldn’t refresh drafts from \(forum.accountName). Showing copies on this device. \(error.userMessage)"
+            } catch {
+                guard currentGeneration == generation else { return }
+                syncWarning = "Couldn’t refresh drafts from \(forum.accountName). Showing copies on this device."
+            }
         }
 
-        do {
-            let serverDrafts = try await api.drafts(limit: 200, offset: 0)
-            merge(serverDrafts)
-            try await storage.saveDrafts(drafts)
-            hasLoaded = true
-        } catch let error as APIError {
-            syncWarning = "Couldn’t refresh drafts from LessWrong. Showing copies on this device. \(error.userMessage)"
-            hasLoaded = true
-        } catch {
-            syncWarning = "Couldn’t refresh drafts from LessWrong. Showing copies on this device."
-            hasLoaded = true
+        guard currentGeneration == generation else { return }
+        hasLoaded = true
+        isLoading = false
+    }
+
+    func switchForum(_ newForum: Forum) async {
+        guard newForum != forum else { return }
+        localSaveTask?.cancel()
+        localSaveTask = nil
+        generation += 1
+        if hasLoaded, !isLoading {
+            await persist()
         }
+        forum = newForum
+        drafts = []
+        hasLoaded = false
+        isLoading = false
+        isSyncing = false
+        errorMessage = nil
+        syncWarning = nil
     }
 
     @discardableResult
@@ -133,7 +160,7 @@ final class DraftsStore {
             errorMessage = error.userMessage
             return false
         } catch {
-            errorMessage = "That draft could not be saved to LessWrong."
+            errorMessage = "That draft could not be saved to \(forum.accountName)."
             return false
         }
     }
@@ -162,12 +189,15 @@ final class DraftsStore {
     func reset() async {
         localSaveTask?.cancel()
         localSaveTask = nil
+        generation += 1
         drafts = []
         hasLoaded = false
+        isLoading = false
+        isSyncing = false
         errorMessage = nil
         syncWarning = nil
         do {
-            try await storage.clearDrafts()
+            try await storage.clearDrafts(for: forum)
         } catch {
             errorMessage = "Draft recovery data could not be cleared from this device."
         }
@@ -214,7 +244,7 @@ final class DraftsStore {
 
     private func persist() async {
         do {
-            try await storage.saveDrafts(drafts)
+            try await storage.saveDrafts(drafts, for: forum)
         } catch {
             errorMessage = "Draft recovery data could not be written to this device."
         }

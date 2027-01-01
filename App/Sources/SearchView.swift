@@ -12,7 +12,7 @@ struct SearchView: View {
     var body: some View {
         Group {
             if isSearching, results.isEmpty {
-                ProgressView("Searching LessWrong")
+                ProgressView("Searching \(app.selectedForum.accountName)")
                     .font(.subheadline)
                     .foregroundStyle(Color.lwTextSecondary)
             } else if let errorMessage {
@@ -45,7 +45,7 @@ struct SearchView: View {
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: "Search profiles"
         )
-        .task(id: query) {
+        .task(id: "\(app.selectedForum.rawValue):\(query)") {
             await search()
         }
     }
@@ -56,7 +56,7 @@ struct SearchView: View {
             ContentUnavailableView(
                 "Find readers",
                 systemImage: "magnifyingglass",
-                description: Text("Search LessWrong profiles by display name or username.")
+                description: Text("Search \(app.selectedForum.accountName) profiles by display name or username.")
             )
         } else if query.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 {
             ContentUnavailableView(
@@ -70,7 +70,7 @@ struct SearchView: View {
             ContentUnavailableView(
                 "Find readers",
                 systemImage: "magnifyingglass",
-                description: Text("Search LessWrong profiles by display name or username.")
+                description: Text("Search \(app.selectedForum.accountName) profiles by display name or username.")
             )
         }
     }
@@ -106,7 +106,7 @@ struct SearchView: View {
             errorMessage = error.userMessage
         } catch {
             guard trimmed == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            errorMessage = "Search needs a connection to LessWrong."
+            errorMessage = "Search needs a connection to \(app.selectedForum.accountName)."
         }
         if trimmed == query.trimmingCharacters(in: .whitespacesAndNewlines) {
             isSearching = false

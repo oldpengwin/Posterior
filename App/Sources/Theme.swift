@@ -50,6 +50,16 @@ extension UIColor {
 }
 
 extension Color {
+    init(hex: UInt32) {
+        self.init(uiColor: UIColor(hex: hex))
+    }
+
+    static func forumDynamic(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+
     static let lwPage = Color(uiColor: .lwPage)
     static let lwPaper = Color(uiColor: .lwPaper)
     static let lwMoss = Color(uiColor: .lwMoss)

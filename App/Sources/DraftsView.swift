@@ -61,13 +61,13 @@ struct DraftsView: View {
         ContentUnavailableView {
             Label("Drafts", systemImage: "square.and.pencil")
         } description: {
-            Text("Sign in to write drafts in your own LessWrong account.")
+            Text("Sign in to write drafts in your own \(app.selectedForum.accountName) account.")
         } actions: {
             Button("Sign In") {
                 showLogin = true
             }
             .buttonStyle(.borderedProminent)
-            .tint(.lwMoss)
+            .tint(app.selectedForum.theme.primary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -76,7 +76,7 @@ struct DraftsView: View {
         ContentUnavailableView {
             Label("No drafts", systemImage: "doc.text")
         } description: {
-            Text("New drafts are written in Markdown and saved to LessWrong.")
+            Text("New drafts are written in Markdown and saved to \(app.selectedForum.accountName).")
         } actions: {
             Button("New Draft") {
                 Task {
@@ -122,7 +122,7 @@ struct DraftsView: View {
             } header: {
                 Text("Your drafts")
             } footer: {
-                Text("Local recovery copies stay on this device. The source of truth is your LessWrong account.")
+                Text("Local recovery copies stay on this device. The source of truth is your \(app.selectedForum.accountName) account.")
             }
             .listRowBackground(Color.lwPaper)
         }

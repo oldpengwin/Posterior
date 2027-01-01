@@ -309,6 +309,84 @@ sup { line-height: 0; font-size: 0.72em; }
 }
 .post-footer a { color: var(--muted); }
 
+/* Source surfaces. The article keeps one reading engine; these are the sites'
+   own page grounds, accents and heading voices. */
+body.forum-eaForum {
+  --bg: #FFFFFF;
+  --paper: #FFFFFF;
+  --text: #0B1D19;
+  --muted: #5A6A6D;
+  --faint: #8A9699;
+  --line: #DDE2E6;
+  --moss: #0C8799;
+  --moss-fill: #0C8799;
+  --link: #0C8799;
+  --highlight: rgba(12, 135, 153, 0.16);
+  --code-bg: rgba(0, 0, 0, 0.04);
+  --quote-bg: rgba(12, 135, 153, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  body.forum-eaForum {
+    --bg: #101416;
+    --paper: #191F21;
+    --text: #F1F5F4;
+    --muted: #AAB6B9;
+    --faint: #7A868A;
+    --line: #2A3336;
+    --moss: #65C7D4;
+    --moss-fill: #65C7D4;
+    --link: #7CD9E5;
+    --highlight: rgba(101, 199, 212, 0.22);
+    --code-bg: rgba(255, 255, 255, 0.06);
+    --quote-bg: rgba(101, 199, 212, 0.08);
+  }
+}
+
+body.forum-eaForum .post-header h1,
+body.forum-eaForum h1,
+body.forum-eaForum h2,
+body.forum-eaForum h3,
+body.forum-eaForum h4,
+body.forum-eaForum h5,
+body.forum-eaForum h6 {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+}
+
+body.forum-alignmentForum {
+  --bg: #F8F5EE;
+  --paper: #FFFFFF;
+  --text: #1A1A1A;
+  --muted: #5C5C5C;
+  --faint: #8C8C8C;
+  --line: #E3DFD7;
+  --moss: #4250B1;
+  --moss-fill: #4250B1;
+  --link: #4250B1;
+  --highlight: rgba(66, 80, 177, 0.18);
+  --code-bg: rgba(0, 0, 0, 0.04);
+  --quote-bg: rgba(66, 80, 177, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  body.forum-alignmentForum {
+    --bg: #191713;
+    --paper: #24211B;
+    --text: #F3EFE6;
+    --muted: #B0ACA3;
+    --faint: #807C74;
+    --line: #3A362F;
+    --moss: #A6ABFF;
+    --moss-fill: #A6ABFF;
+    --link: #A6ABFF;
+    --highlight: rgba(166, 171, 255, 0.24);
+    --code-bg: rgba(255, 255, 255, 0.06);
+    --quote-bg: rgba(166, 171, 255, 0.08);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

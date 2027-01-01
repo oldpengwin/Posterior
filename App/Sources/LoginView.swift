@@ -29,7 +29,7 @@ struct LoginView: View {
                     .submitLabel(.go)
                     .onSubmit { Task { await submit() } }
             } header: {
-                Text("LessWrong account")
+                Text("\(app.selectedForum.accountName) account")
             }
             .listRowBackground(Color.lwPaper)
 
@@ -50,7 +50,7 @@ struct LoginView: View {
                     .padding(.vertical, 3)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.lwMoss)
+                .tint(app.selectedForum.theme.primary)
                 .disabled(app.isSigningIn || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
             }
             .listRowBackground(Color.lwPaper)
@@ -65,11 +65,11 @@ struct LoginView: View {
             }
 
             Section {
-                Text("Your password goes directly to LessWrong over HTTPS. This app never stores it. Only the returned session token is kept in this device’s Keychain.")
+                Text("Your password goes directly to \(app.selectedForum.accountName) over HTTPS. This app never stores it. Only the returned session token is kept in this device’s Keychain.")
                     .font(.footnote)
                     .foregroundStyle(Color.lwTextSecondary)
             } footer: {
-                Link("Forgot your password?", destination: URL(string: "https://www.lesswrong.com/login")!)
+                Link("Forgot your password?", destination: app.selectedForum.baseURL.appendingPathComponent("login"))
                     .font(.footnote)
             }
             .listRowBackground(Color.lwPaper)

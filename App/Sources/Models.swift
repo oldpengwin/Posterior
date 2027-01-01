@@ -53,7 +53,7 @@ struct LWUser: Codable, Hashable, Identifiable, Sendable {
         let display = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !display.isEmpty { return display }
         if let username, !username.isEmpty { return username }
-        return "LessWrong"
+        return "Forum"
     }
 
     var handle: String {
@@ -81,6 +81,10 @@ struct LWUser: Codable, Hashable, Identifiable, Sendable {
 struct LWTag: Codable, Hashable, Sendable {
     let name: String?
     let slug: String?
+}
+
+struct LWSocialPreview: Codable, Hashable, Sendable {
+    let imageUrl: String?
 }
 
 struct LWOriginalContents: Codable, Hashable, Sendable {
@@ -112,6 +116,7 @@ struct LWPost: Codable, Hashable, Identifiable, Sendable {
     let coauthors: [LWUser]?
     let tags: [LWTag]?
     let contents: LWRevision?
+    let socialPreviewData: LWSocialPreview?
 
     enum CodingKeys: String, CodingKey {
         case id = "_id"
@@ -132,6 +137,7 @@ struct LWPost: Codable, Hashable, Identifiable, Sendable {
         case coauthors
         case tags
         case contents
+        case socialPreviewData
     }
 
     var authorNames: [String] {
@@ -142,7 +148,7 @@ struct LWPost: Codable, Hashable, Identifiable, Sendable {
                 names.append(coauthor.name)
             }
         }
-        return names.isEmpty ? ["LessWrong"] : names
+        return names.isEmpty ? ["Forum"] : names
     }
 
     var authorLine: String {
@@ -169,6 +175,16 @@ struct LWPost: Codable, Hashable, Identifiable, Sendable {
     var url: URL? {
         if let pageUrl, let url = URL(string: pageUrl) { return url }
         return URL(string: "https://www.lesswrong.com/posts/\(id)")
+    }
+
+    var imageURL: URL? {
+        guard let raw = socialPreviewData?.imageUrl,
+              let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        return url
     }
 
     var scoreText: String {
@@ -224,11 +240,11 @@ struct LWComment: Codable, Hashable, Identifiable, Sendable {
     }
 
     var authorName: String {
-        user?.name ?? "LessWrong"
+        user?.name ?? "Forum"
     }
 }
 
-enum FeedMode: String, CaseIterable, Identifiable, Sendable {
+enum FeedMode: String, CaseIterable, Hashable, Identifiable, Sendable {
     case recommended
     case recent
     case top
@@ -240,6 +256,17 @@ enum FeedMode: String, CaseIterable, Identifiable, Sendable {
         case .recommended: return "Recommended"
         case .recent: return "Recent"
         case .top: return "Top"
+        }
+    }
+
+    func title(for forum: Forum) -> String {
+        switch (self, forum) {
+        case (.recommended, .eaForum):
+            return "Featured"
+        case (.recent, .eaForum):
+            return "New & upvoted"
+        default:
+            return title
         }
     }
 

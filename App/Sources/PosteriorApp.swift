@@ -10,7 +10,7 @@ struct PosteriorApp: App {
             RootView()
                 .environment(app)
                 .preferredColorScheme(app.settings.colorScheme)
-                .tint(Color.lwMoss)
+                .tint(app.selectedForum.theme.primary)
                 .task { await app.bootstrap() }
         }
     }

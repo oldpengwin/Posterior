@@ -2,14 +2,15 @@ import SwiftUI
 
 struct PostRow: View {
     let post: LWPost
+    var theme: ForumTheme = ForumTheme(forum: .lessWrong)
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             scoreRail
             VStack(alignment: .leading, spacing: 6) {
                 Text(post.title)
-                    .font(.lwDisplay(.title3, bold: true))
-                    .foregroundStyle(Color.lwTextPrimary)
+                    .font(theme.serifHeadings ? .lwDisplay(.title3, bold: true) : .system(.title3, weight: .bold))
+                    .foregroundStyle(theme.textPrimary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -18,7 +19,7 @@ struct PostRow: View {
                 if !post.tagLine.isEmpty {
                     Text(post.tagLine)
                         .font(.caption)
-                        .foregroundStyle(Color.lwTextSecondary)
+                        .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                 }
 
@@ -28,7 +29,7 @@ struct PostRow: View {
                     Text(commentText)
                 }
                 .font(.caption)
-                .foregroundStyle(Color.lwTextSecondary)
+                .foregroundStyle(theme.textSecondary)
             }
             Spacer(minLength: 0)
         }
@@ -44,14 +45,14 @@ struct PostRow: View {
             Text(post.scoreText)
                 .font(.system(.footnote, design: .serif, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(Color.lwMoss)
+                .foregroundStyle(theme.primary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .background(Color.lwHighlight)
+                .background(theme.highlight)
                 .clipShape(Capsule())
             Text("pts")
                 .font(.caption2)
-                .foregroundStyle(Color.lwTextSecondary)
+                .foregroundStyle(theme.textSecondary)
         }
         .frame(width: 42)
     }
@@ -63,7 +64,7 @@ struct PostRow: View {
             + Text("  ·  ")
             + Text(post.readTimeText))
             .font(.footnote)
-            .foregroundStyle(Color.lwTextSecondary)
+            .foregroundStyle(theme.textSecondary)
             .lineLimit(2)
     }
 

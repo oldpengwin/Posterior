@@ -4,7 +4,7 @@ import PosteriorCore
 import MediaPlayer
 import Observation
 
-enum ListeningMode: String, CaseIterable, Identifiable, Sendable {
+enum ListeningMode: String, CaseIterable, Hashable, Identifiable, Sendable {
     case follow
     case focus
     case captions
@@ -273,8 +273,8 @@ final class NarrationController {
     }
 
     private func speakCurrentSentence() {
-        guard let script, let currentSentenceID,
-              let sentence = script.sentence(withID: currentSentenceID) else {
+        guard let script, let sentenceID = currentSentenceID,
+              let sentence = script.sentence(withID: sentenceID) else {
             finishPlayback()
             return
         }
@@ -283,7 +283,6 @@ final class NarrationController {
         currentWordRange = nil
         currentWordText = nil
         currentUtteranceText = sentence.text
-        currentSentenceID = sentence.id
 
         let utterance = AVSpeechUtterance(string: sentence.text)
         utterance.voice = NarrationVoiceCatalog.resolve(identifier: settings.speechVoiceIdentifier)
@@ -317,8 +316,8 @@ final class NarrationController {
 
     private func handleDidFinish(text: String) {
         guard text == currentUtteranceText else { return }
-        guard let script, let currentSentenceID,
-              let next = script.nextSentence(after: currentSentenceID) else {
+        guard let script, let currentID = currentSentenceID,
+              let next = script.nextSentence(after: currentID) else {
             finishPlayback()
             return
         }
@@ -461,7 +460,7 @@ final class NarrationController {
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
-            MPMediaItemPropertyArtist: author.isEmpty ? "LessWrong" : author,
+            MPMediaItemPropertyArtist: author.isEmpty ? "Posterior" : author,
             MPMediaItemPropertyAlbumTitle: "Posterior",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,

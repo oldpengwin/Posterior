@@ -95,7 +95,8 @@ struct PostDetailView: View {
                 CommentsView(
                     postID: postID,
                     postTitle: document?.title ?? initialPost?.title ?? "this post",
-                    sourceURL: document?.sourceURL
+                    sourceURL: document?.sourceURL,
+                    forum: document?.forum ?? app.selectedForum
                 )
             }
         }
@@ -129,6 +130,9 @@ struct PostDetailView: View {
 
         do {
             if let saved = savedArticle {
+                if saved.sourceForum != app.selectedForum {
+                    await app.selectForum(saved.sourceForum)
+                }
                 let stored = try await app.library.document(for: saved)
                 let page = try await app.storage.materializePage(for: stored)
                 document = stored
@@ -153,7 +157,7 @@ struct PostDetailView: View {
             }
 
             let content = try HTMLProcessor.sanitizeAndExtract(rawHTML)
-            let readerDocument = ReaderDocument.post(post, content: content)
+            let readerDocument = ReaderDocument.post(post, content: content, forum: app.selectedForum)
             let page = try await app.storage.materializePage(for: readerDocument)
             document = readerDocument
             pageURL = page

@@ -1,23 +1,34 @@
 import Foundation
 
 actor ForumAPI {
-    static let defaultBaseURL = URL(string: "https://www.lesswrong.com")!
+    static let defaultBaseURL = Forum.lessWrong.baseURL
     private static let maxResponseBytes = 8 * 1024 * 1024
 
     private let session: URLSession
-    private let baseURL: URL
+    private let baseURLOverride: URL?
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
+    private var forum: Forum
     private var token: String?
 
     init(
+        forum: Forum = .lessWrong,
         session: URLSession = ForumAPI.makeSession(),
-        baseURL: URL = ForumAPI.defaultBaseURL
+        baseURL: URL? = nil
     ) {
+        self.forum = forum
         self.session = session
-        self.baseURL = baseURL
+        self.baseURLOverride = baseURL
         self.decoder = ForumAPI.makeDecoder()
         self.encoder = JSONEncoder()
+    }
+
+    private var baseURL: URL {
+        baseURLOverride ?? forum.baseURL
+    }
+
+    private var keychainAccount: String {
+        forum.rawValue
     }
 
     static func makeSession() -> URLSession {
@@ -38,7 +49,7 @@ actor ForumAPI {
             let container = try decoder.singleValueContainer()
             let value = try container.decode(String.self)
             guard let date = APIDate.parse(value) else {
-                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid LessWrong date")
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid forum date")
             }
             return date
         }
@@ -47,9 +58,15 @@ actor ForumAPI {
 
     // MARK: - Session
 
+    func setForum(_ forum: Forum) throws -> Bool {
+        self.forum = forum
+        token = nil
+        return try restoreToken()
+    }
+
     func restoreToken() throws -> Bool {
         do {
-            let stored = try Keychain.read()
+            let stored = try Keychain.read(account: keychainAccount)
             token = stored
             return stored != nil
         } catch {
@@ -59,7 +76,7 @@ actor ForumAPI {
 
     func forgetToken() throws {
         do {
-            try Keychain.delete()
+            try Keychain.delete(account: keychainAccount)
             token = nil
         } catch {
             throw APIError.keychain
@@ -89,14 +106,14 @@ actor ForumAPI {
         }
 
         do {
-            try Keychain.save(newToken)
+            try Keychain.save(newToken, account: keychainAccount)
         } catch {
             throw APIError.keychain
         }
         token = newToken
 
         guard let user = try await currentUser() else {
-            try? Keychain.delete()
+            try? Keychain.delete(account: keychainAccount)
             token = nil
             throw APIError.unauthorized
         }
@@ -126,7 +143,7 @@ actor ForumAPI {
         }
 
         do {
-            try Keychain.delete()
+            try Keychain.delete(account: keychainAccount)
             token = nil
         } catch {
             throw APIError.keychain
@@ -328,7 +345,7 @@ actor ForumAPI {
                 displayName: hit.displayName,
                 username: hit.username,
                 slug: slug,
-                pageUrl: slug.map { "https://www.lesswrong.com/users/\($0)" },
+                pageUrl: slug.map { "\(baseURL.absoluteString)/users/\($0)" },
                 karma: hit.karma,
                 postCount: nil,
                 bio: hit.bio,
@@ -639,6 +656,9 @@ actor ForumAPI {
           isBookmarked
           currentUserVote
           draft
+          socialPreviewData {
+            imageUrl
+          }
           user {
             _id
             displayName
@@ -718,6 +738,9 @@ actor ForumAPI {
           isBookmarked
           currentUserVote
           draft
+          socialPreviewData {
+            imageUrl
+          }
           user {
             _id
             displayName

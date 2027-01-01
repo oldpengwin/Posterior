@@ -8,6 +8,7 @@ enum OfflineContentKind: String, Codable, Sendable {
 
 struct OfflineArticle: Codable, Identifiable, Hashable, Sendable {
     let id: String
+    var forum: Forum?
     var title: String
     var author: String
     var authorURL: String?
@@ -24,6 +25,10 @@ struct OfflineArticle: Codable, Identifiable, Hashable, Sendable {
     var kind: OfflineContentKind
     var originalPostID: String?
     var coverImageName: String?
+
+    var sourceForum: Forum {
+        forum ?? .lessWrong
+    }
 
     var isPermanent: Bool {
         expiresAt == nil
@@ -56,6 +61,7 @@ struct OfflineArticle: Codable, Identifiable, Hashable, Sendable {
 
 struct ReaderDocument: Sendable, Equatable {
     let id: String
+    let forum: Forum
     let title: String
     let context: String?
     let author: String
@@ -69,13 +75,19 @@ struct ReaderDocument: Sendable, Equatable {
     let kind: OfflineContentKind
     let archiveID: String?
 
-    static func post(_ post: LWPost, content: ArticleContent, archiveID: String? = nil) -> ReaderDocument {
+    static func post(
+        _ post: LWPost,
+        content: ArticleContent,
+        forum: Forum,
+        archiveID: String? = nil
+    ) -> ReaderDocument {
         let primary = post.primaryAuthor
         return ReaderDocument(
             id: post.id,
+            forum: forum,
             title: post.title,
             context: nil,
-            author: primary?.name ?? post.authorNames.first ?? "LessWrong",
+            author: primary?.name ?? post.authorNames.first ?? "Forum",
             authorURL: primary?.pageUrl,
             postedAt: post.postedAt,
             readTimeMinutes: post.readTimeMinutesValue,

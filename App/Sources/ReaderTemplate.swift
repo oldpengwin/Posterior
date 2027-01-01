@@ -27,7 +27,7 @@ enum ReaderTemplate {
 
         let footer: String
         if let url = safeURL(document.sourceURL, schemes: ["http", "https"]) {
-            footer = "<a href=\"\(HTMLProcessor.escapeHTML(url.absoluteString))\">Open on LessWrong</a>"
+            footer = "<a href=\"\(HTMLProcessor.escapeHTML(url.absoluteString))\">Open on \(HTMLProcessor.escapeHTML(document.forum.title))</a>"
         } else {
             footer = "Posterior"
         }
@@ -45,7 +45,7 @@ enum ReaderTemplate {
           <link rel="stylesheet" href="../../Assets/reader.css">
           <title>\(title)</title>
         </head>
-        <body>
+        <body class="forum-\(document.forum.rawValue)">
           <main class="page">
             <header class="post-header">
               <h1>\(title)</h1>

@@ -57,6 +57,7 @@ actor OfflineArchiver {
 
         var meta = OfflineArticle(
             id: document.id,
+            forum: document.forum,
             title: document.title,
             author: document.author,
             authorURL: document.authorURL,

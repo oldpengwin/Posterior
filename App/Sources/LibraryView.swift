@@ -185,7 +185,7 @@ private struct OfflineArticleRow: View {
                 .foregroundStyle(Color.lwTextPrimary)
                 .lineLimit(2)
 
-            Text("\(article.author)  ·  \(article.sizeText)")
+            Text("\(article.sourceForum.title)  ·  \(article.author)  ·  \(article.sizeText)")
                 .font(.footnote)
                 .foregroundStyle(Color.lwTextSecondary)
                 .lineLimit(1)

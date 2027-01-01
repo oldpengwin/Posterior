@@ -167,6 +167,7 @@ final class LibraryStore {
         let meta = stored.meta
         return ReaderDocument(
             id: meta.id,
+            forum: meta.sourceForum,
             title: meta.title,
             context: meta.kind == .epub ? "Imported book" : nil,
             author: meta.author,
