@@ -18,6 +18,32 @@ struct DraftRecord: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// A tiny async mutex. Draft saves for the same local record must never overlap:
+/// two simultaneous creates would either duplicate the server draft or let the
+/// older response overwrite the newer edit.
+actor DraftSaveGate {
+    private var available = true
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if available {
+            available = false
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            available = true
+        } else {
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class DraftsStore {
@@ -34,6 +60,7 @@ final class DraftsStore {
     private(set) var forum: Forum
     private var localSaveTask: Task<Void, Never>?
     private var generation = 0
+    @ObservationIgnored private var saveGates: [UUID: DraftSaveGate] = [:]
 
     init(api: ForumAPI, storage: ReaderStorage, forum: Forum) {
         self.api = api
@@ -131,29 +158,61 @@ final class DraftsStore {
     @discardableResult
     func save(localID: UUID, authenticated: Bool) async -> Bool {
         guard authenticated else { return false }
-        guard let index = drafts.firstIndex(where: { $0.localID == localID }) else { return false }
+        guard drafts.contains(where: { $0.localID == localID }) else { return false }
+
+        let gate: DraftSaveGate
+        if let existing = saveGates[localID] {
+            gate = existing
+        } else {
+            gate = DraftSaveGate()
+            saveGates[localID] = gate
+        }
+        await gate.acquire()
+        defer { Task { await gate.release() } }
         errorMessage = nil
+
+        // Capture after acquiring the per-record gate: the content this save
+        // actually sends is the content that may be cleared from pending.
+        guard let index = drafts.firstIndex(where: { $0.localID == localID }) else { return false }
+        let snapshot = drafts[index]
+        let serverID = snapshot.serverID
+        let title = snapshot.title
+        let markdown = snapshot.markdown
 
         do {
             let serverPost: LWPost
-            if let serverID = drafts[index].serverID {
+            if let serverID {
                 serverPost = try await api.updateDraft(
                     id: serverID,
-                    title: drafts[index].title,
-                    markdown: drafts[index].markdown
+                    title: title,
+                    markdown: markdown
                 )
             } else {
                 serverPost = try await api.createDraft(
-                    title: drafts[index].title,
-                    markdown: drafts[index].markdown
+                    title: title,
+                    markdown: markdown
                 )
             }
             guard let currentIndex = drafts.firstIndex(where: { $0.localID == localID }) else { return false }
-            drafts[currentIndex].serverID = serverPost.id
-            drafts[currentIndex].title = serverPost.title
-            drafts[currentIndex].originalEditorType = serverPost.contents?.originalContents?.type ?? "markdown"
-            drafts[currentIndex].updatedAt = serverPost.modifiedAt ?? Date()
-            drafts[currentIndex].isPending = false
+            let current = drafts[currentIndex]
+            if current.serverID == serverID,
+               current.title == title,
+               current.markdown == markdown {
+                // This is still the version we sent: it is now synced.
+                drafts[currentIndex].serverID = serverPost.id
+                drafts[currentIndex].title = serverPost.title
+                drafts[currentIndex].originalEditorType = serverPost.contents?.originalContents?.type ?? "markdown"
+                drafts[currentIndex].updatedAt = serverPost.modifiedAt ?? Date()
+                drafts[currentIndex].isPending = false
+            } else {
+                // The user edited while the request was in flight. Keep the
+                // local title/markdown/timestamp and pending flag; only merge
+                // the server identity so the next save updates that draft.
+                drafts[currentIndex].serverID = serverPost.id
+                if drafts[currentIndex].originalEditorType == nil {
+                    drafts[currentIndex].originalEditorType = serverPost.contents?.originalContents?.type ?? "markdown"
+                }
+            }
             await persist()
             return true
         } catch let error as APIError {

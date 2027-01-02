@@ -16,6 +16,8 @@ final class EAForumChallengeBridge: NSObject {
         let statusCode: Int
     }
 
+    static let maxResponseBytes = 8 * 1024 * 1024
+
     private let webView: WKWebView
     private var isPrepared = false
     private var preparationTask: Task<Void, Error>?
@@ -62,11 +64,33 @@ final class EAForumChallengeBridge: NSObject {
                         signal: controller.signal,
                         body: payload
                     });
-                    return { status: response.status, text: await response.text() };
+                    const maximum = 8 * 1024 * 1024;
+                    const reader = response.body && response.body.getReader ? response.body.getReader() : null;
+                    if (!reader) {
+                        return { status: response.status, text: await response.text(), oversized: false };
+                    }
+                    const chunks = [];
+                    let received = 0;
+                    while (true) {
+                        const part = await reader.read();
+                        if (part.done) { break; }
+                        received += part.value.byteLength;
+                        if (received > maximum) {
+                            try { await reader.cancel(); } catch (_) {}
+                            controller.abort();
+                            return { status: response.status, text: '', oversized: true };
+                        }
+                        chunks.push(part.value);
+                    }
+                    const decoder = new TextDecoder();
+                    let text = '';
+                    for (const chunk of chunks) { text += decoder.decode(chunk, { stream: true }); }
+                    text += decoder.decode();
+                    return { status: response.status, text, oversized: false };
                 } finally {
                     clearTimeout(timer);
                 }
-            """, arguments: ["payload": payload, "token": loginToken ?? ""], in: nil, contentWorld: .page)
+            """, arguments: ["payload": payload, "token": loginToken ?? ""], in: nil, contentWorld: .defaultClient)
         } catch {
             throw APIError.rateLimited
         }
@@ -76,7 +100,13 @@ final class EAForumChallengeBridge: NSObject {
               let text = object["text"] as? String else {
             throw APIError.malformedResponse
         }
+        if object["oversized"] as? Bool == true {
+            throw APIError.responseTooLarge
+        }
         let data = Data(text.utf8)
+        guard data.count <= Self.maxResponseBytes else {
+            throw APIError.responseTooLarge
+        }
         if status == 429 || Self.isChallenge(status: status, text: text) {
             guard canRetry else { throw APIError.rateLimited }
             // The page's own fetch was challenged. Reload the origin once and
@@ -90,11 +120,26 @@ final class EAForumChallengeBridge: NSObject {
 
     static func isChallenge(status: Int, text: String) -> Bool {
         if status == 429 { return true }
-        let lower = text.lowercased()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A successful GraphQL response is JSON. Never inspect its prose for
+        // challenge phrases: a post titled "Just a moment" is valid content.
+        if trimmed.hasPrefix("{") {
+            guard status != 200,
+                  let data = trimmed.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let error = object["error"] as? [String: Any],
+                  let code = error["code"] as? String else {
+                return false
+            }
+            return code.lowercased() == "challenge"
+        }
+        if trimmed.hasPrefix("[") || trimmed.hasPrefix("\"") { return false }
+        guard status == 200 || status == 403 || status == 503 else { return false }
+        let lower = trimmed.lowercased()
         return lower.contains("security checkpoint")
             || lower.contains("just a moment")
-            || lower.contains("vercel")
-            || lower.contains("\"code\":\"challenge\"")
+            || lower.contains("checking your browser")
+            || lower.contains("enable javascript")
     }
 
     private func prepare() async throws {

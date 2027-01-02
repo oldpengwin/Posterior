@@ -24,18 +24,21 @@ nonisolated enum HTMLProcessor {
     ]
     private static let blockSelector = "p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, figcaption, dt, dd, td, th, summary"
 
-    static func sanitizeAndExtract(_ html: String) throws -> ArticleContent {
-        let clean = try cleaned(html)
+    static func sanitizeAndExtract(
+        _ html: String,
+        baseURL: URL = HTMLProcessor.baseURL
+    ) throws -> ArticleContent {
+        let clean = try cleaned(html, baseURL: baseURL)
         guard let body = clean.body() else { throw HTMLProcessorError.missingBody }
-        try normalizeLinks(in: body)
-        try normalizeImages(in: body)
+        try normalizeLinks(in: body, baseURL: baseURL)
+        try normalizeImages(in: body, baseURL: baseURL)
         let safeHTML = try body.html()
         let plainText = try extractPlainText(from: body)
         return ArticleContent(html: safeHTML, plainText: plainText)
     }
 
-    static func sanitize(_ html: String) throws -> String {
-        try sanitizeAndExtract(html).html
+    static func sanitize(_ html: String, baseURL: URL = HTMLProcessor.baseURL) throws -> String {
+        try sanitizeAndExtract(html, baseURL: baseURL).html
     }
 
     /// Imported books are already local files. Their images are identified by a
@@ -111,7 +114,10 @@ nonisolated enum HTMLProcessor {
         return ArticleContent(html: safeHTML, plainText: plainText)
     }
 
-    static func imageURLs(in html: String) throws -> [URL] {
+    static func imageURLs(
+        in html: String,
+        baseURL: URL = HTMLProcessor.baseURL
+    ) throws -> [URL] {
         let document = try SwiftSoup.parse(html, baseURL.absoluteString)
         let images = try document.select("img[src]")
         var seen = Set<String>()
@@ -133,7 +139,8 @@ nonisolated enum HTMLProcessor {
     /// article is never left with a remote image that only appears online.
     static func rewriteImages(
         in html: String,
-        replacements: [String: String]
+        replacements: [String: String],
+        baseURL: URL = HTMLProcessor.baseURL
     ) throws -> String {
         let document = try SwiftSoup.parse(html, baseURL.absoluteString)
         let images = try document.select("img")
@@ -153,7 +160,11 @@ nonisolated enum HTMLProcessor {
         return try body.html()
     }
 
-    static func commentsBody(comments: [LWComment], now: Date = Date()) throws -> String {
+    static func commentsBody(
+        comments: [LWComment],
+        now: Date = Date(),
+        baseURL: URL = HTMLProcessor.baseURL
+    ) throws -> String {
         let ids = Set(comments.map(\.id))
         var children: [String: [LWComment]] = [:]
         var roots: [LWComment] = []
@@ -177,7 +188,7 @@ nonisolated enum HTMLProcessor {
             renderedIDs.insert(comment.id)
 
             let raw = comment.contents?.html ?? ""
-            let safe = try sanitize(raw)
+            let safe = try sanitize(raw, baseURL: baseURL)
             let author = escapeHTML(comment.authorName)
             var metaParts: [String] = ["<span class=\"author\">\(author)</span>"]
             if let score = comment.baseScore {
@@ -280,7 +291,8 @@ nonisolated enum HTMLProcessor {
 
     private static func cleaned(
         _ html: String,
-        preserveRelativeLinks: Bool = false
+        preserveRelativeLinks: Bool = false,
+        baseURL: URL = HTMLProcessor.baseURL
     ) throws -> Document {
         let dirty: Document
         do {
@@ -334,7 +346,7 @@ nonisolated enum HTMLProcessor {
         return whitelist
     }
 
-    private static func normalizeLinks(in body: Element) throws {
+    private static func normalizeLinks(in body: Element, baseURL: URL) throws {
         let anchors = try body.select("a[href]")
         for anchor in anchors {
             let href = try anchor.attr("href")
@@ -349,7 +361,7 @@ nonisolated enum HTMLProcessor {
         }
     }
 
-    private static func normalizeImages(in body: Element) throws {
+    private static func normalizeImages(in body: Element, baseURL: URL) throws {
         let images = try body.select("img")
         for image in images {
             let source = try image.attr("src")

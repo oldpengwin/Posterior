@@ -150,11 +150,17 @@ final class ReaderVoteFooterTests: XCTestCase {
 
 @MainActor
 final class EAForumChallengeTests: XCTestCase {
-    func testVercelChallengesAreClassified() {
-        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 429, text: ""))
+    func testVercelChallengesAreClassifiedWithoutScanningSuccessfulContent() {
+        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 429, text: "{\"data\":{}}"))
         XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 403, text: "Vercel Security Checkpoint"))
-        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 200, text: "{\"code\":\"challenge\"}"))
+        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 503, text: "<html>Just a moment...</html>"))
+        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 403, text: "{\"error\":{\"code\":\"challenge\"}}"))
         XCTAssertFalse(EAForumChallengeBridge.isChallenge(status: 200, text: "{\"data\":{}}"))
+        XCTAssertFalse(EAForumChallengeBridge.isChallenge(
+            status: 200,
+            text: "{\"data\":{\"title\":\"Just a moment\",\"body\":\"Vercel Security Checkpoint\"}}"
+        ))
+        XCTAssertFalse(EAForumChallengeBridge.isChallenge(status: 403, text: "{\"errors\":[{\"message\":\"forbidden\"}]}"))
     }
 }
 

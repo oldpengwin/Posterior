@@ -129,7 +129,7 @@ struct CommentsView: View {
                 return
             }
 
-            let body = try HTMLProcessor.commentsBody(comments: comments)
+            let body = try HTMLProcessor.commentsBody(comments: comments, baseURL: forum.baseURL)
             if body.isEmpty {
                 isEmpty = true
                 isLoading = false

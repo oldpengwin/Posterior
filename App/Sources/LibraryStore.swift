@@ -14,6 +14,7 @@ final class LibraryStore {
     var errorMessage: String?
     var saveWarning: String?
     var notificationsDenied = false
+    var corruptArticleCount = 0
 
     private let archiver: OfflineArchiver
     private let importer: EPUBImporter
@@ -44,8 +45,10 @@ final class LibraryStore {
             for _ in 0..<4 {
                 let revision = mutationRevision
                 let fetched = try await storage.listArticles()
+                let corruptCount = await storage.corruptArticleIDs.count
                 guard revision == mutationRevision else { continue }
                 articles = fetched
+                corruptArticleCount = corruptCount
                 isLoaded = true
                 applied = true
                 break
@@ -211,6 +214,26 @@ final class LibraryStore {
             errorMessage = message(for: error)
             return false
         }
+    }
+
+    /// Removes only directories whose meta.json failed to decode. Their names
+    /// come from the storage listing and are validated before deletion.
+    func removeCorruptArticles() async {
+        let ids = await storage.corruptArticleIDs
+        guard !ids.isEmpty else { return }
+        saveWarning = nil
+        errorMessage = nil
+        for id in ids {
+            do {
+                try await storage.removeArticle(id: id)
+                mutationRevision &+= 1
+            } catch ReaderStorageError.articleNotFound {
+                mutationRevision &+= 1
+            } catch {
+                errorMessage = "An unreadable offline copy could not be removed."
+            }
+        }
+        await load()
     }
 
     func pruneExpired(now: Date = Date()) async {

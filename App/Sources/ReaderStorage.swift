@@ -66,6 +66,11 @@ actor ReaderStorage {
     private var cacheRoot: URL { supportRoot.appendingPathComponent("Cache", isDirectory: true) }
     private var draftsRoot: URL { supportRoot.appendingPathComponent("Drafts", isDirectory: true) }
 
+    /// Directories whose meta.json failed to decode on the last listing. They
+    /// are skipped so one bad copy cannot hide the whole library; the names
+    /// are validated directory identifiers and can be removed individually.
+    private(set) var corruptArticleIDs: [String] = []
+
     func prepare() throws {
         #if DEBUG
         OpenLog.stage("storage.prepare.start")
@@ -142,6 +147,7 @@ actor ReaderStorage {
             options: []
         )
         var articles: [OfflineArticle] = []
+        var corrupt: [String] = []
         for url in urls {
             let name = url.lastPathComponent
             if name.hasPrefix(".") { continue }
@@ -153,9 +159,12 @@ actor ReaderStorage {
                 let data = try Data(contentsOf: metaURL)
                 articles.append(try JSONDecoder().decode(OfflineArticle.self, from: data))
             } catch {
-                throw ReaderStorageError.corruptArticle(name)
+                // One corrupt copy must not make every offline article vanish.
+                // Keep its validated directory name for an explicit removal.
+                corrupt.append(name)
             }
         }
+        corruptArticleIDs = corrupt
         return articles.sorted { $0.savedAt > $1.savedAt }
     }
 

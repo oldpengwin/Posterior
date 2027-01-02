@@ -273,7 +273,8 @@ actor ForumAPI {
             query: ForumAPI.votePostQuery,
             variables: Variables(documentId: id, voteType: voteType),
             attachToken: true,
-            requiresAuthentication: true
+            requiresAuthentication: true,
+            allowsChallengeRetry: false
         )
         return PostVoteState(
             score: payload.performVotePost.document.baseScore ?? 0,
@@ -455,7 +456,8 @@ actor ForumAPI {
             query: ForumAPI.createDraftQuery,
             variables: Variables(data: data),
             attachToken: true,
-            requiresAuthentication: true
+            requiresAuthentication: true,
+            allowsChallengeRetry: false
         )
         guard let post = payload.createPost?.data else { throw APIError.malformedResponse }
         return post
@@ -522,7 +524,8 @@ actor ForumAPI {
         query: String,
         variables: Variables,
         attachToken: Bool,
-        requiresAuthentication: Bool
+        requiresAuthentication: Bool,
+        allowsChallengeRetry: Bool = true
     ) async throws -> Payload {
         if requiresAuthentication, token == nil {
             throw APIError.unauthorized
@@ -542,23 +545,28 @@ actor ForumAPI {
 
         var data: Data
         var statusCode: Int
+        var contentType: String?
         do {
             let (firstData, firstResponse) = try await send(request)
             data = firstData
             statusCode = firstResponse.statusCode
-            if statusCode == 429, forum == .eaForum {
+            contentType = firstResponse.value(forHTTPHeaderField: "Content-Type")
+            if statusCode == 429, forum == .eaForum, allowsChallengeRetry {
                 var retry = request
                 retry.setValue(AppUserAgent.browserFallback, forHTTPHeaderField: "User-Agent")
                 let (retryData, retryResponse) = try await send(retry)
                 data = retryData
                 statusCode = retryResponse.statusCode
+                contentType = retryResponse.value(forHTTPHeaderField: "Content-Type")
             }
-        } catch APIError.rateLimited where forum == .eaForum {
+        } catch APIError.rateLimited where forum == .eaForum && allowsChallengeRetry {
             data = Data()
             statusCode = 429
+            contentType = nil
         }
 
-        if forum == .eaForum, Self.isEAChallenge(status: statusCode, data: data) {
+        if forum == .eaForum, allowsChallengeRetry,
+           Self.isEAChallenge(status: statusCode, contentType: contentType, data: data) {
             let bridge = await MainActor.run { EAForumChallengeBridge.shared }
             let response = try await bridge.graphQL(
                 body: bodyData,
@@ -566,6 +574,9 @@ actor ForumAPI {
             )
             data = response.data
             statusCode = response.statusCode
+            guard data.count <= ForumAPI.maxResponseBytes else {
+                throw APIError.responseTooLarge
+            }
         }
 
         let envelope = try decodeGraphQL(Payload.self, statusCode: statusCode, data: data)
@@ -576,13 +587,30 @@ actor ForumAPI {
         return payload
     }
 
-    private static func isEAChallenge(status: Int, data: Data) -> Bool {
+    private static func isEAChallenge(status: Int, contentType: String?, data: Data) -> Bool {
         if status == 429 { return true }
         guard status == 200 || status == 403 || status == 503 else { return false }
-        let text = String(decoding: data, as: UTF8.self).lowercased()
-        return text.contains("security checkpoint")
-            || text.contains("\"code\":\"challenge\"")
-            || text.contains("just a moment")
+        let mime = contentType?.lowercased() ?? ""
+
+        let text = String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("{") {
+            if status == 200 { return false }
+            guard let json = text.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+                  let error = object["error"] as? [String: Any],
+                  let code = error["code"] as? String else {
+                return false
+            }
+            return code.lowercased() == "challenge"
+        }
+        if text.hasPrefix("[") || text.hasPrefix("\"") { return false }
+        let lower = text.lowercased()
+        let html = mime.contains("text/html") || text.hasPrefix("<")
+        return lower.contains("security checkpoint")
+            || lower.contains("just a moment")
+            || lower.contains("checking your browser")
+            || (html && lower.contains("vercel"))
     }
 
     private func decodeGraphQL<Payload: Decodable>(
@@ -625,9 +653,23 @@ actor ForumAPI {
 
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, response) = try await session.data(for: request)
+            let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw APIError.malformedResponse }
-            guard data.count <= ForumAPI.maxResponseBytes else { throw APIError.responseTooLarge }
+            if http.expectedContentLength > Int64(ForumAPI.maxResponseBytes) {
+                throw APIError.responseTooLarge
+            }
+            var data = Data()
+            if http.expectedContentLength > 0 {
+                data.reserveCapacity(Int(min(http.expectedContentLength, Int64(ForumAPI.maxResponseBytes))))
+            }
+            // Bound the body while reading, not after URLSession has buffered
+            // the entire (untrusted) response.
+            for try await byte in bytes {
+                guard data.count < ForumAPI.maxResponseBytes else {
+                    throw APIError.responseTooLarge
+                }
+                data.append(byte)
+            }
             return (data, http)
         } catch let error as APIError {
             throw error

@@ -123,6 +123,13 @@ struct LibraryView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+
+                if app.library.corruptArticleCount > 0 {
+                    Button("Remove Unreadable Copies", role: .destructive) {
+                        Task { await app.library.removeCorruptArticles() }
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -144,6 +151,24 @@ struct LibraryView: View {
                         )
                         .font(.footnote)
                         .foregroundStyle(Color.lwTextSecondary)
+                    }
+                    .listRowBackground(Color.lwPaper)
+                }
+
+                if app.library.corruptArticleCount > 0 {
+                    Section {
+                        Label(
+                            app.library.corruptArticleCount == 1
+                                ? "1 unreadable offline copy"
+                                : "\(app.library.corruptArticleCount) unreadable offline copies",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .foregroundStyle(Color.lwTextSecondary)
+                        Button("Remove Unreadable Copies", role: .destructive) {
+                            Task { await app.library.removeCorruptArticles() }
+                        }
+                    } footer: {
+                        Text("These copies could not be read and are hidden from the list. Removing them only deletes the unreadable data.")
                     }
                     .listRowBackground(Color.lwPaper)
                 }

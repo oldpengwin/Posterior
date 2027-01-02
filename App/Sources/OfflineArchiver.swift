@@ -14,6 +14,11 @@ enum OfflineArchiverError: Error, Sendable {
     case unsupportedDocument
 }
 
+private enum ImageDownloadError: Error {
+    case badStatus
+    case tooLarge
+}
+
 /// Shared image policy for post downloads and EPUB imports.
 enum OfflineMediaLimits {
     static let maxImages = 24
@@ -47,13 +52,15 @@ actor OfflineArchiver {
         guard document.kind == .post else { throw OfflineArchiverError.unsupportedDocument }
 
         try Task.checkCancellation()
-        let content = try HTMLProcessor.sanitizeAndExtract(document.bodyHTML)
-        let urls = try HTMLProcessor.imageURLs(in: content.html)
+        let baseURL = document.forum.baseURL
+        let content = try HTMLProcessor.sanitizeAndExtract(document.bodyHTML, baseURL: baseURL)
+        let urls = try HTMLProcessor.imageURLs(in: content.html, baseURL: baseURL)
         let images = await downloadImages(urls)
 
         let rewritten = try HTMLProcessor.rewriteImages(
             in: content.html,
-            replacements: images.replacements
+            replacements: images.replacements,
+            baseURL: baseURL
         )
         return try await persist(
             document: document,
@@ -77,11 +84,13 @@ actor OfflineArchiver {
             html: book.document.bodyHTML,
             plainText: book.document.plainText
         )
-        let urls = try HTMLProcessor.imageURLs(in: content.html)
+        let baseURL = book.document.forum.baseURL
+        let urls = try HTMLProcessor.imageURLs(in: content.html, baseURL: baseURL)
         let images = processEmbeddedImages(book.images)
         let rewritten = try HTMLProcessor.rewriteImages(
             in: content.html,
-            replacements: images.replacements
+            replacements: images.replacements,
+            baseURL: baseURL
         )
         return try await persist(
             document: book.document,
@@ -168,17 +177,11 @@ actor OfflineArchiver {
             }
 
             do {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 25
-                request.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
-                let (data, response) = try await session.data(for: request)
-                guard let http = response as? HTTPURLResponse,
-                      http.statusCode == 200,
-                      data.count <= OfflineMediaLimits.maxImageBytes else {
-                    continue
-                }
+                let remaining = OfflineMediaLimits.maxTotalImageBytes - downloadedBytes
+                let limit = min(OfflineMediaLimits.maxImageBytes, remaining)
+                guard limit > 0 else { continue }
+                let data = try await downloadImageData(url, limit: limit)
                 downloadedBytes += data.count
-                if downloadedBytes > OfflineMediaLimits.maxTotalImageBytes { continue }
 
                 let image = try makeSavedImage(from: data)
                 if savedNames.insert(image.name).inserted {
@@ -195,6 +198,30 @@ actor OfflineArchiver {
         }
 
         return ImageBatch(saved: saved, replacements: replacements)
+    }
+
+    private func downloadImageData(_ url: URL, limit: Int) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 25
+        request.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw ImageDownloadError.badStatus
+        }
+        if http.expectedContentLength > Int64(limit) {
+            throw ImageDownloadError.tooLarge
+        }
+        var data = Data()
+        if http.expectedContentLength > 0 {
+            data.reserveCapacity(Int(min(http.expectedContentLength, Int64(limit))))
+        }
+        // Enforce the image cap while streaming; never buffer an unbounded body
+        // before rejecting it.
+        for try await byte in bytes {
+            guard data.count < limit else { throw ImageDownloadError.tooLarge }
+            data.append(byte)
+        }
+        return data
     }
 
     private func processEmbeddedImages(_ images: [String: Data]) -> ImageBatch {

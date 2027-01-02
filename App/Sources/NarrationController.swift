@@ -60,6 +60,8 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var renderQueue: [Int] = []
     @ObservationIgnored private var renderTask: Task<Void, Never>?
     @ObservationIgnored private var renderingChunkIndex: Int?
+    @ObservationIgnored private var isRenderSuspended = false
+    @ObservationIgnored private let renderLookahead = 2
     @ObservationIgnored private var renderEpoch = 0
     @ObservationIgnored private var activeVoiceIdentifier: String?
     @ObservationIgnored private var activeSpeed: Double = 1
@@ -151,7 +153,11 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         if documentID == document.id, script != nil {
             if isPreparing {
                 wantsPlayback = wantsPlayback || startPlaying
-                if startPlaying { isPaused = false }
+                if startPlaying {
+                    isPaused = false
+                    isRenderSuspended = false
+                    ensureRendering()
+                }
                 return
             }
             if startPlaying, !isSpeaking {
@@ -226,9 +232,11 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             }
             return
         }
+        isRenderSuspended = false
         if isPreparing {
             wantsPlayback = true
             isPaused = false
+            ensureRendering()
             return
         }
         if isFinished || isAtEnd {
@@ -242,6 +250,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             if !startCurrentPlayer() {
                 updateNowPlaying()
             }
+            ensureRendering()
             return
         }
 
@@ -262,6 +271,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     func pause() {
         guard isSpeaking || isBuffering || isPreparing else { return }
         wantsPlayback = false
+        isRenderSuspended = true
         if isSpeaking, let audioPlayer {
             audioPlayer.pause()
         }
@@ -541,15 +551,11 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         let pending = plan.chunks.indices.filter {
             renderedChunks[$0] == nil && !failedChunks.contains($0)
         }
-        guard let index, let position = pending.firstIndex(of: index) else {
-            renderQueue = pending
-            return
-        }
-        // Start at the chunk the user is waiting for, then continue forward so
-        // the next chapters are ready as playback advances. Earlier chunks are
-        // backfilled after the forward run (rendered on demand if the user
-        // seeks back before then).
-        renderQueue = Array(pending[position...]) + Array(pending[..<position])
+        // Keep a bounded forward window. Rendering the whole article ahead of
+        // the listener wastes CPU/tmp; seeking back simply renders on demand.
+        let anchor = max(0, min(index ?? currentChunkIndex, plan.chunks.count - 1))
+        let upper = min(plan.chunks.count - 1, anchor + renderLookahead)
+        renderQueue = pending.filter { $0 >= anchor && $0 <= upper }
     }
 
     private func ensureRendering() {
@@ -609,6 +615,9 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             }
         }
         while !Task.isCancelled, epoch == renderEpoch {
+            // A paused player keeps its current buffered chunk, but must not
+            // keep synthesizing the lookahead in the background.
+            if isRenderSuspended, renderQueue.first != currentChunkIndex { break }
             guard let index = nextQueuedChunk() else { break }
             renderingChunkIndex = index
             guard chunks.indices.contains(index) else { continue }
@@ -632,6 +641,12 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
                     fileURL: rendered.fileURL,
                     duration: rendered.duration
                 )
+                if chunkEstimates.indices.contains(index) {
+                    // Keep the real duration even after the file is evicted so
+                    // the global timeline does not jump backward to an estimate.
+                    chunkEstimates[index] = rendered.duration
+                }
+                trimRenderedChunks(around: currentChunkIndex)
                 chunkDidRender(index)
             } catch is CancellationError {
                 if epoch == renderEpoch {
@@ -643,6 +658,17 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
                 renderingChunkIndex = nil
                 chunkDidFail(index)
                 return
+            }
+        }
+    }
+
+    private func trimRenderedChunks(around index: Int) {
+        let lower = max(0, index - 1)
+        let upper = min(max(chunks.count - 1, 0), index + renderLookahead)
+        let evicted = renderedChunks.keys.filter { $0 < lower || $0 > upper }
+        for key in evicted {
+            if let rendered = renderedChunks.removeValue(forKey: key) {
+                try? FileManager.default.removeItem(at: rendered.fileURL)
             }
         }
     }
@@ -828,6 +854,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         currentPositionInChunk = min(max(offset, 0), max(chunkDuration(for: index), 0))
 
         if isPreparing {
+            trimRenderedChunks(around: index)
             rebuildTimeline()
             isPaused = !wantsPlayback
             requestRender(of: index)
@@ -842,12 +869,15 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         isBuffering = false
         isPaused = false
 
+        trimRenderedChunks(around: index)
         rebuildTimeline()
 
         if renderedChunks[index] != nil {
             _ = installCurrentPlayerIfNeeded()
             if wantsPlayback {
                 _ = startCurrentPlayer()
+                rebuildRenderQueue(prioritizing: index)
+                ensureRendering()
             } else {
                 isPaused = true
             }
@@ -895,6 +925,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         isFinished = true
         isBuffering = false
         isPreparing = false
+        isRenderSuspended = true
         wantsPlayback = false
         currentWordRange = nil
         currentWordText = nil
@@ -928,6 +959,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         isPaused = false
         isFinished = false
         isBuffering = false
+        isRenderSuspended = false
         currentChunkIndex = 0
         currentPositionInChunk = 0
         currentSentenceID = nil
@@ -1146,7 +1178,11 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             guard let self, let current = self.audioPlayer,
                   ObjectIdentifier(current) == playerID,
                   self.playerChunkIndex == self.currentChunkIndex else { return }
-            self.advanceAfterChunk()
+            if flag {
+                self.advanceAfterChunk()
+            } else {
+                self.failCurrentPlaybackChunk()
+            }
         }
     }
 
@@ -1156,9 +1192,44 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             guard let self, let current = self.audioPlayer,
                   ObjectIdentifier(current) == playerID,
                   self.playerChunkIndex == self.currentChunkIndex else { return }
-            self.errorMessage = "Narration audio could not be decoded."
-            self.finishPlayback()
+            self.failCurrentPlaybackChunk()
         }
+    }
+
+    /// A player/decode failure is not a completed article. Drop the bad audio
+    /// file, keep the current position, and leave the chunk retryable through
+    /// the normal Play/seek path instead of showing elapsed == duration.
+    private func failCurrentPlaybackChunk() {
+        let index = currentChunkIndex
+        if isSpeaking, let player = audioPlayer {
+            currentPositionInChunk = min(
+                max(player.currentTime, 0),
+                max(chunkDuration(for: index), 0)
+            )
+        }
+        audioPlayer?.delegate = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        playerChunkIndex = nil
+        stopProgressTask()
+        if let rendered = renderedChunks.removeValue(forKey: index) {
+            try? FileManager.default.removeItem(at: rendered.fileURL)
+        }
+        failedChunks.insert(index)
+        isSpeaking = false
+        isPaused = true
+        isFinished = false
+        isBuffering = false
+        isPreparing = false
+        wantsPlayback = false
+        errorMessage = "Narration audio could not be played. Try again."
+        rebuildTimeline()
+        refreshCurrentTimeFromChunk()
+        updateTimeline(at: currentTime)
+        if isSessionActive {
+            releaseDuckingWhilePaused()
+        }
+        updateNowPlaying()
     }
 
     private func advanceAfterChunk() {
@@ -1181,6 +1252,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         pendingResume = nil
         currentChunkIndex = next
         currentPositionInChunk = 0
+        trimRenderedChunks(around: next)
         rebuildTimeline()
         refreshCurrentTimeFromChunk()
         updateTimeline(at: currentTime)
@@ -1191,6 +1263,8 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
                 if !startCurrentPlayer() {
                     updateNowPlaying()
                 }
+                rebuildRenderQueue(prioritizing: next)
+                ensureRendering()
             } else {
                 isPaused = true
                 updateNowPlaying()
