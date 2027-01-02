@@ -15,25 +15,45 @@ struct SourceSwitcherBar: View {
                         guard forum != app.selectedForum else { return }
                         Task { await app.selectForum(forum) }
                     } label: {
-                        if forum == app.selectedForum {
-                            Label(forum.menuTitle, systemImage: "checkmark")
-                        } else {
-                            Text(forum.menuTitle)
+                        HStack(spacing: 10) {
+                            ForumMark(forum: forum)
+                                .frame(width: 26, height: 26)
+                            ForumName(forum: forum, style: .menu)
+                            Spacer(minLength: 8)
+                            if forum == app.selectedForum {
+                                Image(systemName: "checkmark")
+                                    .font(.footnote.weight(.semibold))
+                            }
                         }
                     }
                     .accessibilityIdentifier("forum-option-\(forum.rawValue)")
                 }
             } label: {
-                HStack(spacing: 7) {
-                    ForumBrand(forum: app.selectedForum)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.textSecondary)
+                HStack(spacing: 10) {
+                    // The site mark stays outside the selection box. It is the
+                    // current official mark for the selected site.
+                    ForumMark(forum: app.selectedForum)
+                        .frame(width: 38, height: 38)
+
+                    HStack(spacing: 8) {
+                        ForumName(forum: app.selectedForum, style: .bar)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                    .padding(.leading, 12)
+                    .padding(.trailing, 10)
+                    .frame(height: 38)
+                    .background(theme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(theme.hairline, lineWidth: 0.5)
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
                 .contentShape(Rectangle())
             }
+            .menuStyle(.borderlessButton)
             .accessibilityIdentifier("forumMenu")
             .accessibilityLabel("Forum: \(app.selectedForum.title)")
             .fixedSize()
@@ -52,46 +72,75 @@ struct SourceSwitcherBar: View {
     }
 }
 
-/// The brand marks are the sites' own assets: the LessWrong wordmark and the
-/// EA Forum lightbulb are copied from the live sites/source, not redrawn.
-struct ForumBrand: View {
+/// The marks are the sites' own current assets: the LessWrong compass comes
+/// from the live site favicon, the EA Forum lightbulb from the site/source,
+/// and the Alignment Forum uses the compass its LessWrong-based site carries.
+/// They are drawn outside the selection box and are large.
+struct ForumMark: View {
     let forum: Forum
-    var compact = false
+
+    var body: some View {
+        let theme = forum.theme
+        Group {
+            switch forum {
+            case .lessWrong, .alignmentForum:
+                Image("LessWrongMark")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(theme.textPrimary)
+            case .eaForum:
+                Image("EAForumLogo")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(theme.primary)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The site names are typeset in the companies' own display faces and casing:
+/// LessWrong and the Alignment Forum use the site's ET Book caps, while the EA
+/// Forum uses its sans.
+struct ForumName: View {
+    enum Style: Equatable {
+        case bar
+        case menu
+    }
+
+    let forum: Forum
+    let style: Style
 
     var body: some View {
         let theme = forum.theme
         switch forum {
         case .lessWrong:
-            Image("LessWrongLogo")
-                .resizable()
-                .scaledToFit()
-                .frame(height: compact ? 18 : 22)
-                .accessibilityLabel("LessWrong")
-        case .eaForum:
-            HStack(spacing: compact ? 4 : 6) {
-                Image("EAForumLogo")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: compact ? 18 : 22, height: compact ? 18 : 22)
-                    .foregroundStyle(theme.primary)
-                Text("EA Forum")
-                    .font(.system(size: compact ? 14 : 16, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(theme.textPrimary)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("EA Forum")
-        case .alignmentForum:
-            Text("AI Alignment Forum")
-                .font(theme.serifHeadings
-                    ? .lwDisplay(size: compact ? 12 : 13, bold: true)
-                    : .system(size: compact ? 12 : 13, weight: .semibold))
-                .tracking(compact ? 0.3 : 0.55)
-                .textCase(.uppercase)
-                .foregroundStyle(theme.textPrimary)
+            Text("LESSWRONG")
+                .font(displayFont(theme: theme, size: style == .bar ? 17 : 14))
+                .tracking(style == .bar ? 0.4 : 0.3)
                 .lineLimit(1)
-                .accessibilityLabel("AI Alignment Forum")
+                .foregroundStyle(theme.textPrimary)
+        case .eaForum:
+            Text("Effective Altruism Forum")
+                .font(.system(size: style == .bar ? 16 : 13, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(style == .bar ? 0.78 : 0.9)
+                .foregroundStyle(theme.textPrimary)
+        case .alignmentForum:
+            Text("AI ALIGNMENT FORUM")
+                .font(displayFont(theme: theme, size: style == .bar ? 15 : 12))
+                .tracking(style == .bar ? 0.5 : 0.35)
+                .lineLimit(1)
+                .minimumScaleFactor(style == .bar ? 0.8 : 0.9)
+                .foregroundStyle(theme.textPrimary)
         }
+    }
+
+    private func displayFont(theme: ForumTheme, size: CGFloat) -> Font {
+        theme.serifHeadings
+            ? .lwDisplay(size: size, bold: true)
+            : .system(size: size, weight: .semibold)
     }
 }

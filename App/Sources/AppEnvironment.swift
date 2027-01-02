@@ -22,6 +22,7 @@ final class AppEnvironment {
     var isSigningIn = false
     var isSwitchingForum = false
     var authError: String?
+    @ObservationIgnored private var pendingForum: Forum?
     var signOutNotice: String?
     var readerError: String?
 
@@ -60,10 +61,10 @@ final class AppEnvironment {
     }
 
     func selectForum(_ forum: Forum) async {
-        guard forum != selectedForum, !isSwitchingForum else { return }
-        isSwitchingForum = true
-        defer { isSwitchingForum = false }
+        guard forum != selectedForum else { return }
 
+        // The newest tap wins. Publish the selected brand immediately and let
+        // an in-flight switch finish; its loop will then pick up this target.
         selectedForum = forum
         defaults.set(forum.rawValue, forKey: Keys.selectedForum)
         feed.forum = forum
@@ -71,47 +72,77 @@ final class AppEnvironment {
         currentUser = nil
         authError = nil
         signOutNotice = nil
-        isRestoringSession = true
-        defer { isRestoringSession = false }
 
         if let data = defaults.data(forKey: cacheKey(forum)),
            let cached = try? JSONDecoder().decode(LWUser.self, from: data) {
             currentUser = cached
         }
 
+        if isSwitchingForum {
+            pendingForum = forum
+            return
+        }
+
+        isSwitchingForum = true
+        isRestoringSession = true
+        defer {
+            isSwitchingForum = false
+            isRestoringSession = false
+        }
+
+        var target = forum
+        while true {
+            await switchForum(target)
+            guard let next = pendingForum, next != target else {
+                pendingForum = nil
+                break
+            }
+            pendingForum = nil
+            target = next
+        }
+
+        await drafts.load(authenticated: currentUser != nil)
+        await feed.load(mode: feed.mode)
+    }
+
+    private func switchForum(_ forum: Forum) async {
         do {
             let hasToken = try await api.setForum(forum)
             await drafts.switchForum(forum)
+            guard forum == selectedForum else { return }
             if hasToken {
                 do {
                     if let user = try await api.currentUser() {
+                        guard forum == selectedForum else { return }
                         currentUser = user
                         cache(user, forum: forum)
                     } else {
                         try await api.forgetToken()
+                        guard forum == selectedForum else { return }
                         currentUser = nil
                         clearCachedUser(forum)
                     }
                 } catch APIError.unauthorized {
                     try? await api.forgetToken()
+                    guard forum == selectedForum else { return }
                     currentUser = nil
                     clearCachedUser(forum)
                 } catch APIError.forbidden {
+                    guard forum == selectedForum else { return }
                     currentUser = nil
                     clearCachedUser(forum)
                 } catch {
                     // Keep the cached identity when the device is offline.
                 }
             } else {
+                guard forum == selectedForum else { return }
                 currentUser = nil
                 clearCachedUser(forum)
             }
         } catch {
+            guard forum == selectedForum else { return }
             authError = APIError.keychain.userMessage
         }
-
-        await drafts.load(authenticated: currentUser != nil)
-        await feed.load(mode: feed.mode)
     }
 
     func bootstrap() async {

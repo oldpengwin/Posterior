@@ -537,20 +537,52 @@ actor ForumAPI {
         if attachToken, let token {
             request.setValue(token, forHTTPHeaderField: "loginToken")
         }
-        request.httpBody = try encoder.encode(GraphQLBody(query: query, variables: variables))
+        let bodyData = try encoder.encode(GraphQLBody(query: query, variables: variables))
+        request.httpBody = bodyData
 
-        var (data, response) = try await send(request)
-        if response.statusCode == 429, forum == .eaForum {
-            var retry = request
-            retry.setValue(AppUserAgent.browserFallback, forHTTPHeaderField: "User-Agent")
-            (data, response) = try await send(retry)
+        var data: Data
+        var statusCode: Int
+        do {
+            let (firstData, firstResponse) = try await send(request)
+            data = firstData
+            statusCode = firstResponse.statusCode
+            if statusCode == 429, forum == .eaForum {
+                var retry = request
+                retry.setValue(AppUserAgent.browserFallback, forHTTPHeaderField: "User-Agent")
+                let (retryData, retryResponse) = try await send(retry)
+                data = retryData
+                statusCode = retryResponse.statusCode
+            }
+        } catch APIError.rateLimited where forum == .eaForum {
+            data = Data()
+            statusCode = 429
         }
-        let envelope = try decodeGraphQL(Payload.self, statusCode: response.statusCode, data: data)
+
+        if forum == .eaForum, Self.isEAChallenge(status: statusCode, data: data) {
+            let bridge = await MainActor.run { EAForumChallengeBridge.shared }
+            let response = try await bridge.graphQL(
+                body: bodyData,
+                loginToken: attachToken ? token : nil
+            )
+            data = response.data
+            statusCode = response.statusCode
+        }
+
+        let envelope = try decodeGraphQL(Payload.self, statusCode: statusCode, data: data)
         if let errors = envelope.errors, !errors.isEmpty {
             throw ForumAPI.map(errors: errors)
         }
         guard let payload = envelope.data else { throw APIError.malformedResponse }
         return payload
+    }
+
+    private static func isEAChallenge(status: Int, data: Data) -> Bool {
+        if status == 429 { return true }
+        guard status == 200 || status == 403 || status == 503 else { return false }
+        let text = String(decoding: data, as: UTF8.self).lowercased()
+        return text.contains("security checkpoint")
+            || text.contains("\"code\":\"challenge\"")
+            || text.contains("just a moment")
     }
 
     private func decodeGraphQL<Payload: Decodable>(

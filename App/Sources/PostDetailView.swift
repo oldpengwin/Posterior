@@ -62,6 +62,10 @@ struct PostDetailView: View {
                         requestID: pageRequestID,
                         backgroundColor: theme.page,
                         readerFontSize: app.settings.readerFontSize,
+                        vote: postVote,
+                        voterSignedIn: app.isSignedIn,
+                        isVoting: isVoting,
+                        onVote: { direction in Task { await vote(direction) } },
                         onOpenURL: { openURL($0) },
                         onLoadFinished: { pageIsReady = true },
                         onLoadFailed: { webViewFailed = true }
@@ -86,19 +90,8 @@ struct PostDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.page.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                if document?.kind == .post, app.isSignedIn, let postVote {
-                    PostVoteBar(
-                        state: postVote,
-                        isVoting: isVoting,
-                        theme: theme
-                    ) { direction in
-                        Task { await vote(direction) }
-                    }
-                }
-                if document != nil {
-                    audioBar
-                }
+            if document != nil {
+                audioBar
             }
         }
         .navigationTitle(document?.title ?? "")
@@ -106,10 +99,6 @@ struct PostDetailView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let document, document.kind == .post {
-                    if isSaving {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
                     BookmarkMenu(
                         isSaved: isSaved,
                         isSaving: isSaving,
@@ -285,7 +274,10 @@ struct PostDetailView: View {
                 #endif
                 let page = try await app.storage.materializePage(
                     for: stored,
-                    readerFontSize: app.settings.readerFontSize
+                    readerFontSize: app.settings.readerFontSize,
+                    vote: postVote,
+                    includeVoting: stored.kind == .post,
+                    voterSignedIn: app.isSignedIn
                 )
                 #if DEBUG
                 OpenLog.stage("load.saved.materialize.end")
@@ -335,7 +327,10 @@ struct PostDetailView: View {
             let readerDocument = ReaderDocument.post(post, content: content, forum: app.selectedForum)
             let page = try await app.storage.materializePage(
                 for: readerDocument,
-                readerFontSize: app.settings.readerFontSize
+                readerFontSize: app.settings.readerFontSize,
+                vote: postVote,
+                includeVoting: readerDocument.kind == .post,
+                voterSignedIn: app.isSignedIn
             )
             #if DEBUG
             OpenLog.stage("load.materialize.end")

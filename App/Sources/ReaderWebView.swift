@@ -8,12 +8,20 @@ struct ReaderWebView: UIViewRepresentable {
     let requestID: UUID
     let backgroundColor: Color
     let readerFontSize: Double
+    var vote: PostVoteState? = nil
+    var voterSignedIn: Bool = false
+    var isVoting: Bool = false
+    var onVote: (VoteDirection) -> Void = { _ in }
     let onOpenURL: (URL) -> Void
     let onLoadFinished: () -> Void
     let onLoadFailed: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
+            vote: vote,
+            voterSignedIn: voterSignedIn,
+            isVoting: isVoting,
+            onVote: onVote,
             onOpenURL: onOpenURL,
             onLoadFinished: onLoadFinished,
             onLoadFailed: onLoadFailed
@@ -33,6 +41,7 @@ struct ReaderWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         context.coordinator.readerFontSize = readerFontSize
+        configuration.userContentController.add(context.coordinator, name: "posteriorVote")
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
@@ -59,17 +68,26 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.onLoadFinished = onLoadFinished
         context.coordinator.onLoadFailed = onLoadFailed
         context.coordinator.readerFontSize = readerFontSize
+        context.coordinator.vote = vote
+        context.coordinator.voterSignedIn = voterSignedIn
+        context.coordinator.isVoting = isVoting
+        context.coordinator.onVote = onVote
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
         if context.coordinator.requestID != requestID {
             context.coordinator.load(pageURL, requestID: requestID, in: webView, readAccessURL: readAccessURL)
         }
         if context.coordinator.didLoad {
             context.coordinator.applyReaderFontSize(to: webView)
+            context.coordinator.applyVoteState(to: webView)
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var vote: PostVoteState?
+        var voterSignedIn = false
+        var isVoting = false
+        var onVote: (VoteDirection) -> Void
         var onOpenURL: (URL) -> Void
         var onLoadFinished: () -> Void
         var onLoadFailed: () -> Void
@@ -81,10 +99,18 @@ struct ReaderWebView: UIViewRepresentable {
         private var lastAppliedScale: Double?
 
         init(
+            vote: PostVoteState?,
+            voterSignedIn: Bool,
+            isVoting: Bool,
+            onVote: @escaping (VoteDirection) -> Void,
             onOpenURL: @escaping (URL) -> Void,
             onLoadFinished: @escaping () -> Void,
             onLoadFailed: @escaping () -> Void
         ) {
+            self.vote = vote
+            self.voterSignedIn = voterSignedIn
+            self.isVoting = isVoting
+            self.onVote = onVote
             self.onOpenURL = onOpenURL
             self.onLoadFinished = onLoadFinished
             self.onLoadFailed = onLoadFailed
@@ -96,6 +122,28 @@ struct ReaderWebView: UIViewRepresentable {
             let script = "document.documentElement.style.setProperty('--reader-scale', '\(scale)')"
             webView.evaluateJavaScript(script, completionHandler: nil)
             lastAppliedScale = scale
+        }
+
+        func applyVoteState(to webView: WKWebView) {
+            let score = vote?.scoreText ?? ""
+            let direction = vote?.direction?.rawValue ?? ""
+            let script = """
+            if (window.posteriorApplyVote) {
+              window.posteriorApplyVote('\(score)', '\(direction)', \(voterSignedIn ? "true" : "false"), \(isVoting ? "true" : "false"));
+            }
+            """
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+
+        nonisolated func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            guard message.name == "posteriorVote", let direction = message.body as? String else { return }
+            Task { @MainActor [weak self] in
+                guard let vote = VoteDirection(rawValue: direction) else { return }
+                self?.onVote(vote)
+            }
         }
 
         func load(_ pageURL: URL, requestID: UUID, in webView: WKWebView, readAccessURL: URL) {
@@ -160,6 +208,7 @@ struct ReaderWebView: UIViewRepresentable {
             #endif
             didLoad = true
             applyReaderFontSize(to: webView)
+            applyVoteState(to: webView)
             onLoadFinished()
         }
 

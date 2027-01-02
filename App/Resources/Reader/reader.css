@@ -339,6 +339,61 @@ sup { line-height: 0; font-size: 0.72em; }
 }
 .comment-children > .comment-thread:last-child { border-bottom: 0; padding-bottom: 0; }
 
+.post-voting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 38px 0 8px;
+  padding: 16px 0 6px;
+  border-top: 1px solid var(--line);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+}
+
+.post-vote-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.post-vote-button svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.post-vote-button.is-active {
+  color: var(--moss);
+  background: var(--highlight);
+}
+
+.post-vote-button:disabled { opacity: 0.45; }
+
+.post-vote-score {
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.post-vote-status {
+  flex-basis: 100%;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 .post-footer {
   margin-top: 42px;
   padding-top: 18px;

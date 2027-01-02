@@ -241,7 +241,10 @@ actor ReaderStorage {
 
     func materializePage(
         for document: ReaderDocument,
-        readerFontSize: Double = 19
+        readerFontSize: Double = 19,
+        vote: PostVoteState? = nil,
+        includeVoting: Bool = false,
+        voterSignedIn: Bool = false
     ) throws -> URL {
         guard fileManager.fileExists(atPath: assetsRoot.appendingPathComponent("reader.css").path) else {
             throw ReaderStorageError.missingReaderAssets
@@ -260,7 +263,13 @@ actor ReaderStorage {
         }
 
         let page = pageDirectory.appendingPathComponent("index.html")
-        let html = ReaderTemplate.document(for: document, readerFontSize: readerFontSize)
+        let html = ReaderTemplate.document(
+            for: document,
+            readerFontSize: readerFontSize,
+            vote: vote,
+            includeVoting: includeVoting,
+            voterSignedIn: voterSignedIn
+        )
         try Data(html.utf8).write(to: page, options: .atomic)
         return page
     }

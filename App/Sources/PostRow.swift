@@ -45,8 +45,11 @@ struct PostRow: View {
             Text(post.scoreText)
                 .font(.system(.footnote, design: .serif, weight: .semibold))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
                 .foregroundStyle(theme.primary)
-                .padding(.horizontal, 7)
+                .frame(width: 32)
+                .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(theme.highlight)
                 .clipShape(Capsule())
@@ -54,7 +57,7 @@ struct PostRow: View {
                 .font(.caption2)
                 .foregroundStyle(theme.textSecondary)
         }
-        .frame(width: 42)
+        .frame(width: 46)
     }
 
     private var metadata: some View {

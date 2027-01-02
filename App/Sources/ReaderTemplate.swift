@@ -5,7 +5,13 @@ enum ReaderTemplate {
         min(max(fontSize / 19, 0.75), 1.45)
     }
 
-    static func document(for document: ReaderDocument, readerFontSize: Double = 19) -> String {
+    static func document(
+        for document: ReaderDocument,
+        readerFontSize: Double = 19,
+        vote: PostVoteState? = nil,
+        includeVoting: Bool = false,
+        voterSignedIn: Bool = false
+    ) -> String {
         let readerScale = readerScale(for: readerFontSize)
         let title = HTMLProcessor.escapeHTML(document.title)
         let context = document.context.map { "<p class=\"post-context\">\(HTMLProcessor.escapeHTML($0))</p>" } ?? ""
@@ -29,6 +35,12 @@ enum ReaderTemplate {
             ? ""
             : "<div class=\"meta\">\(metaParts.joined(separator: "<span aria-hidden=\"true\">·</span>"))</div>"
         let score = document.scoreText.map { "<div class=\"score\">\(HTMLProcessor.escapeHTML($0)) points</div>" } ?? ""
+        let voting = includeVoting
+            ? votingSection(
+                vote: vote ?? PostVoteState(scoreText: document.scoreText, currentUserVote: nil),
+                signedIn: voterSignedIn
+            )
+            : ""
 
         let footer: String
         if let url = safeURL(document.sourceURL, schemes: ["http", "https"]) {
@@ -60,6 +72,7 @@ enum ReaderTemplate {
               \(score)
             </header>
             <article class="post-body">\(document.bodyHTML)</article>
+            \(voting)
             <footer class="post-footer">\(footer)</footer>
           </main>
           <script src="../../Assets/katex/katex.min.js"></script>
@@ -67,6 +80,24 @@ enum ReaderTemplate {
           <script src="../../Assets/reader.js"></script>
         </body>
         </html>
+        """
+    }
+
+    private static func votingSection(vote: PostVoteState, signedIn: Bool) -> String {
+        let direction = vote.direction?.rawValue ?? ""
+        let upActive = direction == "up" ? " is-active" : ""
+        let downActive = direction == "down" ? " is-active" : ""
+        return """
+        <section class="post-voting" id="post-voting" aria-label="Vote on this post" data-signed-in="\(signedIn ? "true" : "false")">
+          <button class="post-vote-button\(upActive)" type="button" data-posterior-vote="up" aria-label="Upvote" aria-pressed="\(direction == "up")">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4 2.8 19.6h18.4L12 4.4Z"/></svg>
+          </button>
+          <span class="post-vote-score"><span data-vote-score>\(HTMLProcessor.escapeHTML(vote.scoreText))</span> points</span>
+          <button class="post-vote-button\(downActive)" type="button" data-posterior-vote="down" aria-label="Downvote" aria-pressed="\(direction == "down")">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19.6 2.8 4.4h18.4L12 19.6Z"/></svg>
+          </button>
+          <span class="post-vote-status" data-vote-status hidden></span>
+        </section>
         """
     }
 

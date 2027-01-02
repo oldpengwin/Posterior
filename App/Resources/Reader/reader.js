@@ -27,9 +27,59 @@
     }
   }
 
+  function setVoteStatus(text) {
+    var status = document.querySelector("#post-voting [data-vote-status]");
+    if (!status) { return; }
+    status.textContent = text || "";
+    status.hidden = !text;
+  }
+
+  function bindVoting() {
+    var root = document.getElementById("post-voting");
+    if (!root || root.dataset.bound === "true") { return; }
+    root.dataset.bound = "true";
+    root.querySelectorAll("[data-posterior-vote]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        if (root.dataset.busy === "true") { return; }
+        if (root.dataset.signedIn !== "true") {
+          setVoteStatus("Sign in to vote.");
+          return;
+        }
+        var direction = button.getAttribute("data-posterior-vote");
+        if (!direction) { return; }
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.posteriorVote) {
+          window.webkit.messageHandlers.posteriorVote.postMessage(direction);
+        }
+      });
+    });
+  }
+
+  window.posteriorApplyVote = function (score, direction, signedIn, busy) {
+    var root = document.getElementById("post-voting");
+    if (!root) { return; }
+    root.dataset.signedIn = signedIn ? "true" : "false";
+    root.dataset.busy = busy ? "true" : "false";
+    var scoreElement = root.querySelector("[data-vote-score]");
+    if (scoreElement) { scoreElement.textContent = score; }
+    root.querySelectorAll("[data-posterior-vote]").forEach(function (button) {
+      var active = button.getAttribute("data-posterior-vote") === direction;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+      button.disabled = busy;
+    });
+    if (busy) {
+      setVoteStatus("Saving vote…");
+    } else if (!signedIn) {
+      setVoteStatus("Sign in to vote.");
+    } else {
+      setVoteStatus("");
+    }
+  };
+
   function boot() {
     renderMath(document.querySelector(".post-body"));
     renderMath(document.querySelector(".comments-body"));
+    bindVoting();
   }
 
   if (document.readyState === "loading") {
