@@ -122,7 +122,8 @@ struct NarrationTimeline: Sendable {
 
         let lastSentenceIDs = Set(script.paragraphs.compactMap { $0.sentences.last?.id })
         let sentenceByID = Dictionary(
-            uniqueKeysWithValues: script.sentences.map { ($0.id, $0) }
+            script.sentences.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
         )
         var timed: [TimedSentence] = []
         var starts: [TimeInterval] = []

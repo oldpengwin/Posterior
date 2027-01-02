@@ -1,4 +1,4 @@
-﻿import PosteriorCore
+import PosteriorCore
 import SwiftUI
 
 struct NarrationView: View {
@@ -642,9 +642,10 @@ private struct NarrationFollowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var headings: [Int: NarrationChapter] {
-        Dictionary(uniqueKeysWithValues: chapters.map {
-            ($0.headingParagraphIndex, $0)
-        })
+        Dictionary(
+            chapters.map { ($0.headingParagraphIndex, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     var body: some View {
