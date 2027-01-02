@@ -10,10 +10,13 @@ enum NarrationRenderError: Error, Equatable {
     case timedOut
 }
 
-/// Renders the whole article narration to a local PCM file. Live
-/// `AVSpeechSynthesizer` speech does not make the app the system Now Playing
-/// app, so the Lock Screen and Control Center can lose the controls. Playing a
-/// real file through `AVAudioPlayer` gives the system a media item to control.
+/// Renders one bounded narration chunk to a local PCM file. Chunk planning
+/// lives in `NarrationPlanner`; the controller calls this once per chunk so
+/// playback can start after the first file is ready while later files
+/// synthesize in the background. Live `AVSpeechSynthesizer` speech does not
+/// make the app the system Now Playing app, so the Lock Screen and Control
+/// Center can lose the controls. Playing a real file through `AVAudioPlayer`
+/// gives the system a media item to control.
 enum NarrationAudioRenderer {
     static func render(
         text: String,

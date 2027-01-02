@@ -1,10 +1,12 @@
 import Foundation
 import PosteriorCore
 
-/// Maps one rendered narration file's elapsed time back to the script's
-/// sentences and words. The audio has a real duration; the boundaries inside it
-/// are apportioned by text length and punctuation, because speech itself does
-/// not expose word timestamps for a rendered file.
+/// Maps narration elapsed time back to the script's sentences and words. With
+/// procedural rendering each chunk has its own real duration; the boundaries
+/// inside a chunk are apportioned by text length and punctuation because speech
+/// itself does not expose word timestamps for a rendered file. Chunk start times
+/// are kept so the controller can expose a global timeline even while later
+/// chunks are still only estimated.
 struct NarrationTimeline: Sendable {
     struct TimedWord: Sendable {
         let text: String
@@ -24,6 +26,20 @@ struct NarrationTimeline: Sendable {
 
     let sentences: [TimedSentence]
     let duration: TimeInterval
+    let chunkStarts: [TimeInterval]
+    let chunkDurations: [TimeInterval]
+
+    init(
+        sentences: [TimedSentence],
+        duration: TimeInterval,
+        chunkStarts: [TimeInterval] = [],
+        chunkDurations: [TimeInterval] = []
+    ) {
+        self.sentences = sentences
+        self.duration = duration
+        self.chunkStarts = chunkStarts
+        self.chunkDurations = chunkDurations
+    }
 
     var isEmpty: Bool { sentences.isEmpty }
 
@@ -45,48 +61,142 @@ struct NarrationTimeline: Sendable {
         return sentence.words.last { $0.start <= time } ?? sentence.words.last
     }
 
+    /// Chunk containing a global time. `nil` only for a whole-script timeline
+    /// built without chunk information.
+    func chunkIndex(at time: TimeInterval) -> Int? {
+        guard !chunkStarts.isEmpty else { return nil }
+        let clamped = min(max(time, 0), max(duration, 0))
+        var low = 0
+        var high = chunkStarts.count - 1
+        var answer = 0
+        while low <= high {
+            let middle = (low + high) / 2
+            if chunkStarts[middle] <= clamped {
+                answer = middle
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        return answer
+    }
+
+    func chunkStart(at index: Int) -> TimeInterval {
+        chunkStarts.indices.contains(index) ? chunkStarts[index] : 0
+    }
+
+    func chunkDuration(at index: Int) -> TimeInterval {
+        chunkDurations.indices.contains(index) ? chunkDurations[index] : 0
+    }
+
+    /// The whole-script builder kept for callers and tests that have one audio
+    /// file rather than a per-chunk timeline.
     static func build(script: NarrationScript, duration: TimeInterval) -> NarrationTimeline {
         guard duration > 0, !script.sentences.isEmpty else {
             return NarrationTimeline(sentences: [], duration: max(0, duration))
         }
+        let lastSentenceIDs = Set(script.paragraphs.compactMap { $0.sentences.last?.id })
+        return NarrationTimeline(
+            sentences: timedSentences(
+                script.sentences,
+                lastSentenceIDs: lastSentenceIDs,
+                start: 0,
+                duration: duration
+            ),
+            duration: duration
+        )
+    }
+
+    /// Builds a global timeline from the chunk under the play head plus the
+    /// estimated (or rendered) durations of every other chunk. Sentence timing
+    /// inside a chunk is exact relative to that chunk's real duration.
+    static func build(
+        script: NarrationScript,
+        chunks: [NarrationChunk],
+        chunkDurations: [TimeInterval]
+    ) -> NarrationTimeline {
+        guard !script.sentences.isEmpty, !chunks.isEmpty else {
+            let total = chunkDurations.reduce(0, +)
+            return build(script: script, duration: total)
+        }
+
+        let lastSentenceIDs = Set(script.paragraphs.compactMap { $0.sentences.last?.id })
+        let sentenceByID = Dictionary(
+            uniqueKeysWithValues: script.sentences.map { ($0.id, $0) }
+        )
+        var timed: [TimedSentence] = []
+        var starts: [TimeInterval] = []
+        var durations: [TimeInterval] = []
+        var elapsed: TimeInterval = 0
+
+        for (index, chunk) in chunks.enumerated() {
+            let duration = chunkDurations.indices.contains(index)
+                ? max(0, chunkDurations[index])
+                : 0
+            starts.append(elapsed)
+            durations.append(duration)
+            let chunkSentences = chunk.sentenceIDs.compactMap { sentenceByID[$0] }
+            timed += timedSentences(
+                chunkSentences,
+                lastSentenceIDs: lastSentenceIDs,
+                start: elapsed,
+                duration: duration
+            )
+            elapsed += duration
+        }
+
+        return NarrationTimeline(
+            sentences: timed,
+            duration: elapsed,
+            chunkStarts: starts,
+            chunkDurations: durations
+        )
+    }
+
+    private static func timedSentences(
+        _ sentences: [NarrationSentence],
+        lastSentenceIDs: Set<Int>,
+        start: TimeInterval,
+        duration: TimeInterval
+    ) -> [TimedSentence] {
+        guard duration > 0, !sentences.isEmpty else { return [] }
 
         struct WeightedSentence {
             let sentence: NarrationSentence
             let weight: Double
         }
 
-        var weighted: [WeightedSentence] = []
-        for paragraph in script.paragraphs {
-            for (offset, sentence) in paragraph.sentences.enumerated() {
-                let paragraphPause = offset == paragraph.sentences.count - 1 ? 8.0 : 0
-                weighted.append(WeightedSentence(
-                    sentence: sentence,
-                    weight: weight(for: sentence.text) + paragraphPause
-                ))
-            }
+        let weighted = sentences.map { sentence in
+            let paragraphPause = lastSentenceIDs.contains(sentence.id) ? 8.0 : 0
+            return WeightedSentence(
+                sentence: sentence,
+                weight: weight(for: sentence.text) + paragraphPause
+            )
         }
 
         let totalWeight = weighted.reduce(0) { $0 + $1.weight }
-        guard totalWeight > 0 else {
-            return NarrationTimeline(sentences: [], duration: duration)
-        }
+        guard totalWeight > 0 else { return [] }
 
         var result: [TimedSentence] = []
         var elapsedWeight = 0.0
         for item in weighted {
-            let start = duration * elapsedWeight / totalWeight
+            let localStart = duration * elapsedWeight / totalWeight
             elapsedWeight += item.weight
-            let end = duration * elapsedWeight / totalWeight
+            let localEnd = max(localStart, duration * elapsedWeight / totalWeight)
             result.append(TimedSentence(
                 id: item.sentence.id,
                 paragraphIndex: item.sentence.paragraphIndex,
                 text: item.sentence.text,
-                start: start,
-                end: max(start, end),
-                words: timedWords(in: item.sentence.text, start: start, end: end)
+                start: start + localStart,
+                end: start + localEnd,
+                words: timedWords(
+                    in: item.sentence.text,
+                    start: start + localStart,
+                    end: start + localEnd
+                )
             ))
         }
-        return NarrationTimeline(sentences: result, duration: duration)
+        return result
     }
 
     private static func timedWords(

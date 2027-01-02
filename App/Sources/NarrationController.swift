@@ -30,10 +30,17 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     var script: NarrationScript?
     var mode: ListeningMode = .follow
 
+    /// Real heading chapters. Empty for an article with no headings, so chapter
+    /// UI and markers have nothing to show in that case.
+    var chapters: [NarrationChapter] = []
+
     var isPreparing = false
     var isSpeaking = false
     var isPaused = false
     var isFinished = false
+    /// The chunk under the play head is being synthesized (either the first
+    /// chunk, the next one, or a chapter the user jumped to).
+    var isBuffering = false
     var currentSentenceID: Int?
     var currentParagraphID: Int?
     var currentWordRange: NSRange?
@@ -44,25 +51,36 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     var errorMessage: String?
 
     @ObservationIgnored private let settings: SettingsStore
-    @ObservationIgnored private var audioPlayer: AVAudioPlayer?
-    @ObservationIgnored private var audioURL: URL?
-    @ObservationIgnored private var timeline: NarrationTimeline?
+    @ObservationIgnored private var plan: NarrationPlan?
+    @ObservationIgnored private var chunks: [NarrationChunk] = []
+    @ObservationIgnored private var readTimeMinutes: Int?
+    @ObservationIgnored private var renderedChunks: [Int: RenderedChunk] = [:]
+    @ObservationIgnored private var failedChunks: Set<Int> = []
+    @ObservationIgnored private var chunkEstimates: [TimeInterval] = []
+    @ObservationIgnored private var renderQueue: [Int] = []
     @ObservationIgnored private var renderTask: Task<Void, Never>?
+    @ObservationIgnored private var renderingChunkIndex: Int?
+    @ObservationIgnored private var renderEpoch = 0
+    @ObservationIgnored private var activeVoiceIdentifier: String?
+    @ObservationIgnored private var activeSpeed: Double = 1
+    @ObservationIgnored private var activePitch: Double = 1
+    @ObservationIgnored private var audioPlayer: AVAudioPlayer?
+    @ObservationIgnored private var playerChunkIndex: Int?
+    @ObservationIgnored private var timeline: NarrationTimeline?
+    @ObservationIgnored private var currentChunkIndex = 0
+    @ObservationIgnored private var currentPositionInChunk: TimeInterval = 0
+    @ObservationIgnored private var wantsPlayback = false
+    @ObservationIgnored private var pendingResume: PendingResume?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
     @ObservationIgnored private var remoteTokens: [Any] = []
     @ObservationIgnored private var resumeAfterInterruption = false
-    @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var shouldPlayWhenReady = false
-    @ObservationIgnored private var pendingPaused = false
-    @ObservationIgnored private var pendingFinished = false
-    @ObservationIgnored private var pendingResume: PendingResume?
-    @ObservationIgnored private var renderedVoiceIdentifier: String?
-    @ObservationIgnored private var renderedSpeed: Double?
-    @ObservationIgnored private var renderedPitch: Double?
-    @ObservationIgnored private var renderingVoiceIdentifier: String?
-    @ObservationIgnored private var renderingSpeed: Double?
-    @ObservationIgnored private var renderingPitch: Double?
+    @ObservationIgnored private var isSessionActive = false
+
+    private struct RenderedChunk {
+        let fileURL: URL
+        let duration: TimeInterval
+    }
 
     private struct PendingResume {
         let sentenceID: Int
@@ -91,11 +109,17 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     var canPlay: Bool {
-        audioPlayer != nil && timeline != nil && !isPreparing
+        script != nil && !isPreparing && !chunks.isEmpty
     }
 
     var isActive: Bool {
-        script != nil && (isPreparing || isSpeaking || isPaused)
+        script != nil && (isPreparing || isSpeaking || isPaused || isBuffering)
+    }
+
+    /// Whether the play/pause control should show the pause glyph. Buffering
+    /// toward a play intent counts as playing so the user can cancel it.
+    var isPlaying: Bool {
+        isSpeaking || (isBuffering && !isPaused)
     }
 
     var nextSentenceText: String? {
@@ -103,18 +127,37 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         return script.nextSentence(after: currentSentenceID)?.text
     }
 
+    /// The chapter containing the current global position, or nil in the
+    /// title/byline lead and in an article with no headings.
+    var currentChapterIndex: Int? {
+        guard let plan, let timeline else { return nil }
+        let chunkIndex = timeline.chunkIndex(at: currentTime) ?? currentChunkIndex
+        guard plan.chunks.indices.contains(chunkIndex) else { return nil }
+        return plan.chunks[chunkIndex].chapterIndex
+    }
+
+    var currentChapter: NarrationChapter? {
+        guard let index = currentChapterIndex, chapters.indices.contains(index) else {
+            return nil
+        }
+        return chapters[index]
+    }
+
+    var currentChapterTitle: String? {
+        currentChapter?.title
+    }
+
     func open(document: ReaderDocument, startPlaying: Bool) {
         if documentID == document.id, script != nil {
             if isPreparing {
-                shouldPlayWhenReady = shouldPlayWhenReady || startPlaying
+                wantsPlayback = wantsPlayback || startPlaying
+                if startPlaying { isPaused = false }
                 return
             }
-            if audioPlayer != nil {
-                if startPlaying, !isSpeaking {
-                    play()
-                }
-                return
+            if startPlaying, !isSpeaking {
+                play()
             }
+            return
         }
 
         haltPlayback()
@@ -122,85 +165,124 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         author = document.author
         documentID = document.id
         forum = document.forum
+        readTimeMinutes = document.readTimeMinutes
 
-        var parts = [document.title]
-        if !document.author.isEmpty {
-            parts.append("By \(document.author)")
-        }
-        if !document.plainText.isEmpty {
-            parts.append(document.plainText)
-        }
-        let nextScript = NarrationScript.segment(parts.joined(separator: "\n\n"))
-        guard !nextScript.sentences.isEmpty else {
+        let nextPlan = NarrationPlanner.plan(
+            title: document.title,
+            author: document.author,
+            bodyHTML: document.bodyHTML,
+            plainText: document.plainText
+        )
+        guard !nextPlan.script.sentences.isEmpty else {
             script = nil
             errorMessage = "This article has no text to read aloud."
             return
         }
 
-        script = nextScript
-        currentSentenceID = nextScript.sentences.first?.id
-        currentParagraphID = nextScript.sentences.first?.paragraphIndex
+        plan = nextPlan
+        script = nextPlan.script
+        chunks = nextPlan.chunks
+        chapters = nextPlan.chapters
+        currentSentenceID = nextPlan.script.sentences.first?.id
+        currentParagraphID = nextPlan.script.sentences.first?.paragraphIndex
         currentWordRange = nil
         currentWordText = nil
-        progress = 0
+        currentChunkIndex = 0
+        currentPositionInChunk = 0
         currentTime = 0
-        totalDuration = 0
+        progress = 0
         isFinished = false
         isPaused = false
         isSpeaking = false
+        isPreparing = true
+        isBuffering = false
         errorMessage = nil
         pendingResume = nil
-        pendingPaused = !startPlaying
-        pendingFinished = false
-        shouldPlayWhenReady = startPlaying
-        startRender(voice: settings.speechVoiceIdentifier, speed: settings.speechSpeed, pitch: settings.speechPitch, text: scriptText(nextScript))
+        wantsPlayback = startPlaying
+
+        activeVoiceIdentifier = settings.speechVoiceIdentifier
+        activeSpeed = settings.speechSpeed
+        activePitch = settings.speechPitch
+        chunkEstimates = NarrationEstimate.chunkDurations(
+            plan: nextPlan,
+            readTimeMinutes: document.readTimeMinutes,
+            speed: activeSpeed
+        )
+        rebuildTimeline()
+        rebuildRenderQueue(prioritizing: 0)
+        ensureRendering()
+        updateNowPlaying()
     }
 
     func play() {
-        guard let audioPlayer else {
-            if isPreparing {
-                shouldPlayWhenReady = true
+        guard let plan, !plan.chunks.isEmpty else {
+            if script == nil {
+                errorMessage = "This article is not ready yet."
+            } else if isPreparing {
+                wantsPlayback = true
+                isPaused = false
             } else {
                 errorMessage = "Narration is not ready yet."
             }
             return
         }
-        guard !isPreparing else { return }
-        if isSpeaking { return }
-
-        if isFinished || audioPlayer.currentTime >= max(0, audioPlayer.duration - 0.05) {
-            audioPlayer.currentTime = 0
-            isFinished = false
-            currentTime = 0
-            progress = 0
-            updateTimeline(at: 0)
-        }
-
-        guard activateSession() else { return }
-        guard audioPlayer.play() else {
-            errorMessage = "Narration could not start audio playback."
+        if isPreparing {
+            wantsPlayback = true
+            isPaused = false
             return
         }
-        isSpeaking = true
-        isPaused = false
+        if isFinished || isAtEnd {
+            resetToStart()
+        }
+        wantsPlayback = true
         isFinished = false
-        startProgressTask()
+
+        if renderedChunks[currentChunkIndex] != nil {
+            isBuffering = false
+            if !startCurrentPlayer() {
+                updateNowPlaying()
+            }
+            return
+        }
+
+        isSpeaking = false
+        isPaused = false
+        isBuffering = true
+        if failedChunks.contains(currentChunkIndex) {
+            failedChunks.remove(currentChunkIndex)
+            errorMessage = nil
+        }
+        if isSessionActive {
+            releaseDuckingWhilePaused()
+        }
+        requestRender(of: currentChunkIndex)
         updateNowPlaying()
     }
 
     func pause() {
-        guard isSpeaking, let audioPlayer else { return }
-        audioPlayer.pause()
+        guard isSpeaking || isBuffering || isPreparing else { return }
+        wantsPlayback = false
+        if isSpeaking, let audioPlayer {
+            audioPlayer.pause()
+        }
         isSpeaking = false
         isPaused = true
         stopProgressTask()
-        releaseDuckingWhilePaused()
-        refreshFromPlayer()
+        if isPreparing {
+            updateNowPlaying()
+            return
+        }
+        capturePositionFromPlayer()
+        refreshCurrentTimeFromChunk()
+        updateTimeline(at: currentTime)
+        if isSessionActive {
+            releaseDuckingWhilePaused()
+        }
         updateNowPlaying()
     }
 
     func toggle() {
-        if isSpeaking {
+        if isPlaying {
             pause()
         } else {
             play()
@@ -239,20 +321,16 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     func seek(seconds: TimeInterval) {
-        guard let audioPlayer, totalDuration > 0 else { return }
+        guard let plan, !plan.chunks.isEmpty, totalDuration > 0 else { return }
         let target = min(max(seconds, 0), totalDuration)
         if target >= totalDuration - 0.05 {
-            audioPlayer.currentTime = totalDuration
-            updateTimeline(at: totalDuration)
+            wantsPlayback = false
             finishPlayback()
             return
         }
-        audioPlayer.currentTime = target
-        isFinished = false
-        currentTime = target
-        progress = totalDuration > 0 ? target / totalDuration : 0
-        updateTimeline(at: target)
-        updateNowPlaying()
+        guard let index = timeline?.chunkIndex(at: target) else { return }
+        let start = timeline?.chunkStart(at: index) ?? 0
+        seek(toChunk: index, offset: target - start)
     }
 
     /// Updates the visible sentence and word while the scrubber is dragged,
@@ -265,45 +343,138 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         updateTimeline(at: target)
     }
 
+    /// Jump to a chapter and play from its heading. The chunk may still be
+    /// estimated/synthesizing; the controller seeks to the estimated position
+    /// immediately and starts audio when the chunk is ready.
+    func playChapter(_ chapterID: Int) {
+        guard let chapter = chapters.first(where: { $0.id == chapterID }),
+              chunks.indices.contains(chapter.chunkRange.lowerBound) else {
+            return
+        }
+        wantsPlayback = true
+        isPaused = false
+        seek(toChunk: chapter.chunkRange.lowerBound, offset: 0)
+    }
+
+    /// Seek to a chapter without changing whether narration is playing.
+    func seek(toChapterID chapterID: Int) {
+        guard let chapter = chapters.first(where: { $0.id == chapterID }),
+              chunks.indices.contains(chapter.chunkRange.lowerBound) else {
+            return
+        }
+        seek(toChunk: chapter.chunkRange.lowerBound, offset: 0)
+    }
+
+    func playFromBeginning() {
+        guard !chunks.isEmpty else { return }
+        wantsPlayback = true
+        isPaused = false
+        seek(toChunk: 0, offset: 0)
+    }
+
+    /// Current global start of a chapter, using real chunk durations where they
+    /// exist and estimates elsewhere.
+    func startTime(ofChapter chapter: NarrationChapter) -> TimeInterval {
+        guard let timeline else { return 0 }
+        return timeline.chunkStart(at: chapter.chunkRange.lowerBound)
+    }
+
+    /// Current duration of a chapter, real chunks plus estimated chunks.
+    func duration(ofChapter chapter: NarrationChapter) -> TimeInterval {
+        chapter.chunkRange.reduce(0) { total, index in
+            total + chunkDuration(for: index)
+        }
+    }
+
     func reconfigureIfNeeded() {
-        guard let script else { return }
+        guard let plan, !plan.chunks.isEmpty else { return }
         let voice = settings.speechVoiceIdentifier
         let speed = settings.speechSpeed
         let pitch = settings.speechPitch
+        guard activeVoiceIdentifier != voice
+            || abs(activeSpeed - speed) > 0.0001
+            || abs(activePitch - pitch) > 0.0001 else { return }
 
-        if isPreparing {
-            guard renderingVoiceIdentifier != voice
-                || renderingSpeed != speed
-                || renderingPitch != pitch else { return }
-            shouldPlayWhenReady = shouldPlayWhenReady || isSpeaking
-            startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
-            return
-        }
-
-        guard audioPlayer != nil else {
-            if !isPreparing {
-                pendingPaused = false
-                pendingFinished = false
-                shouldPlayWhenReady = false
-                startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
-            }
-            return
-        }
-
-        guard renderedVoiceIdentifier != voice
-            || renderedSpeed != speed
-            || renderedPitch != pitch else { return }
-
-        let wasPlaying = isSpeaking
+        capturePositionFromPlayer()
+        refreshCurrentTimeFromChunk()
+        updateTimeline(at: currentTime)
+        let resume = pendingResume ?? currentResume()
+        let wasPlaying = wantsPlayback || isSpeaking
         let wasPaused = isPaused
         let wasFinished = isFinished
-        let resume = currentResume()
-        stopCurrentAudio(keepScript: true)
-        pendingResume = resume
-        pendingPaused = wasPaused
-        pendingFinished = wasFinished
-        shouldPlayWhenReady = wasPlaying
-        startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
+
+        renderTask?.cancel()
+        renderTask = nil
+        renderingChunkIndex = nil
+        renderEpoch += 1
+        stopCurrentPlayer()
+        stopProgressTask()
+        deleteRenderedChunks()
+        failedChunks.removeAll()
+        pendingResume = nil
+
+        activeVoiceIdentifier = voice
+        activeSpeed = speed
+        activePitch = pitch
+        chunkEstimates = NarrationEstimate.chunkDurations(
+            plan: plan,
+            readTimeMinutes: readTimeMinutes,
+            speed: speed
+        )
+
+        isSpeaking = false
+        isBuffering = false
+        errorMessage = nil
+
+        if wasFinished {
+            wantsPlayback = false
+            isPreparing = false
+            isPaused = false
+            isFinished = true
+            let last = max(plan.chunks.count - 1, 0)
+            currentChunkIndex = last
+            currentPositionInChunk = 0
+            rebuildTimeline()
+            currentPositionInChunk = chunkDuration(for: last)
+            currentTime = totalDuration
+            progress = totalDuration > 0 ? 1 : 0
+            updateTimeline(at: totalDuration)
+            updateNowPlaying()
+            return
+        }
+
+        if let resume, let target = chunkIndex(forSentenceID: resume.sentenceID) {
+            pendingResume = resume
+            currentChunkIndex = target
+            currentPositionInChunk = 0
+            rebuildTimeline()
+            if let sentence = timeline?.sentences.first(where: { $0.id == resume.sentenceID }) {
+                let start = timeline?.chunkStart(at: target) ?? 0
+                let sentenceDuration = max(0.001, sentence.end - sentence.start)
+                let targetTime = sentence.start + sentenceDuration * resume.fraction
+                currentPositionInChunk = min(
+                    max(targetTime - start, 0),
+                    max(chunkDuration(for: target), 0)
+                )
+                refreshCurrentTimeFromChunk()
+                updateTimeline(at: currentTime)
+            }
+        } else {
+            let target = min(max(currentChunkIndex, 0), plan.chunks.count - 1)
+            currentChunkIndex = target
+            rebuildTimeline()
+        }
+
+        wantsPlayback = wasPlaying
+        isPaused = wasPaused && !wasPlaying
+        isFinished = false
+        isPreparing = true
+        if isSessionActive {
+            releaseDuckingWhilePaused()
+        }
+        rebuildRenderQueue(prioritizing: currentChunkIndex)
+        ensureRendering()
+        updateNowPlaying()
     }
 
     func clearError() {
@@ -312,128 +483,394 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
 
     // MARK: - Rendering
 
-    private func scriptText(_ script: NarrationScript) -> String {
-        script.paragraphs.map(\.text).joined(separator: "\n\n")
+    private func chunkDuration(for index: Int) -> TimeInterval {
+        if let rendered = renderedChunks[index] {
+            return rendered.duration
+        }
+        if chunkEstimates.indices.contains(index) {
+            return chunkEstimates[index]
+        }
+        return 0
     }
 
-    private func startRender(voice: String?, speed: Double, pitch: Double, text: String) {
+    private func rebuildTimeline() {
+        guard let plan, let script, !plan.chunks.isEmpty else {
+            timeline = nil
+            totalDuration = 0
+            progress = 0
+            return
+        }
+        capturePositionFromPlayer()
+        let durations = plan.chunks.indices.map { chunkDuration(for: $0) }
+        let next = NarrationTimeline.build(
+            script: script,
+            chunks: plan.chunks,
+            chunkDurations: durations
+        )
+        timeline = next
+        totalDuration = next.duration
+        currentChunkIndex = min(max(currentChunkIndex, 0), plan.chunks.count - 1)
+        currentPositionInChunk = min(
+            max(currentPositionInChunk, 0),
+            max(chunkDuration(for: currentChunkIndex), 0)
+        )
+        currentTime = min(
+            max(next.chunkStart(at: currentChunkIndex) + currentPositionInChunk, 0),
+            totalDuration
+        )
+        progress = totalDuration > 0 ? min(max(currentTime / totalDuration, 0), 1) : 0
+        updateTimeline(at: currentTime)
+    }
+
+    private func refreshCurrentTimeFromChunk() {
+        let start = timeline?.chunkStart(at: currentChunkIndex) ?? 0
+        currentTime = min(max(start + currentPositionInChunk, 0), totalDuration)
+        progress = totalDuration > 0 ? min(max(currentTime / totalDuration, 0), 1) : 0
+    }
+
+    private func capturePositionFromPlayer() {
+        guard let audioPlayer, playerChunkIndex == currentChunkIndex else { return }
+        currentPositionInChunk = min(max(audioPlayer.currentTime, 0), max(audioPlayer.duration, 0))
+    }
+
+    private func rebuildRenderQueue(prioritizing index: Int?) {
+        guard let plan else {
+            renderQueue = []
+            return
+        }
+        let pending = plan.chunks.indices.filter {
+            renderedChunks[$0] == nil && !failedChunks.contains($0)
+        }
+        guard let index, let position = pending.firstIndex(of: index) else {
+            renderQueue = pending
+            return
+        }
+        // Start at the chunk the user is waiting for, then continue forward so
+        // the next chapters are ready as playback advances. Earlier chunks are
+        // backfilled after the forward run (rendered on demand if the user
+        // seeks back before then).
+        renderQueue = Array(pending[position...]) + Array(pending[..<position])
+    }
+
+    private func ensureRendering() {
+        guard renderTask == nil, !renderQueue.isEmpty else { return }
+        let epoch = renderEpoch
+        renderTask = Task { [weak self] in
+            guard let self else { return }
+            await self.renderQueuedChunks(epoch: epoch)
+        }
+    }
+
+    /// Start a fresh sequential render pass. The old in-flight chunk is
+    /// discarded because the epoch changed, which is how stale audio from a
+    /// previous voice/speed/pitch or a previous seek target is thrown away.
+    private func restartRendering(prioritizing index: Int?) {
         renderTask?.cancel()
         renderTask = nil
-        generation += 1
-        let requestID = generation
-        isPreparing = true
-        errorMessage = nil
-        renderingVoiceIdentifier = voice
-        renderingSpeed = speed
-        renderingPitch = pitch
-        renderedVoiceIdentifier = nil
-        renderedSpeed = nil
-        renderedPitch = nil
+        renderingChunkIndex = nil
+        renderEpoch += 1
+        rebuildRenderQueue(prioritizing: index)
+        ensureRendering()
+    }
 
-        renderTask = Task { [weak self] in
+    /// Ask for one chunk while preserving an in-flight render that is already
+    /// producing it (or that will produce it next).
+    private func requestRender(of index: Int) {
+        guard let plan, plan.chunks.indices.contains(index), renderedChunks[index] == nil else {
+            return
+        }
+        if failedChunks.contains(index) {
+            failedChunks.remove(index)
+            errorMessage = nil
+        }
+        if renderTask != nil {
+            if renderingChunkIndex == index { return }
+            if renderQueue.first == index { return }
+        }
+        restartRendering(prioritizing: index)
+    }
+
+    private func nextQueuedChunk() -> Int? {
+        while let index = renderQueue.first {
+            renderQueue.removeFirst()
+            if renderedChunks[index] != nil || failedChunks.contains(index) {
+                continue
+            }
+            return index
+        }
+        return nil
+    }
+
+    private func renderQueuedChunks(epoch: Int) async {
+        defer {
+            if epoch == renderEpoch {
+                renderingChunkIndex = nil
+                renderTask = nil
+            }
+        }
+        while !Task.isCancelled, epoch == renderEpoch {
+            guard let index = nextQueuedChunk() else { break }
+            renderingChunkIndex = index
+            guard chunks.indices.contains(index) else { continue }
+            let chunk = chunks[index]
+            let voice = activeVoiceIdentifier
+            let speed = activeSpeed
+            let pitch = activePitch
             do {
                 let rendered = try await NarrationAudioRenderer.render(
-                    text: text,
+                    text: chunk.text,
                     voiceIdentifier: voice,
                     speed: speed,
                     pitch: pitch
                 )
-                guard let self, !Task.isCancelled, requestID == self.generation else {
+                guard !Task.isCancelled, epoch == renderEpoch else {
                     try? FileManager.default.removeItem(at: rendered.fileURL)
                     return
                 }
-                self.install(
-                    rendered,
-                    voice: voice,
-                    speed: speed,
-                    pitch: pitch
+                renderingChunkIndex = nil
+                renderedChunks[index] = RenderedChunk(
+                    fileURL: rendered.fileURL,
+                    duration: rendered.duration
                 )
+                chunkDidRender(index)
             } catch is CancellationError {
+                if epoch == renderEpoch {
+                    renderingChunkIndex = nil
+                }
                 return
             } catch {
-                guard let self, requestID == self.generation else { return }
-                self.failRender()
+                guard epoch == renderEpoch else { return }
+                renderingChunkIndex = nil
+                chunkDidFail(index)
+                return
             }
         }
     }
 
-    private func install(
-        _ rendered: RenderedNarration,
-        voice: String?,
-        speed: Double,
-        pitch: Double
-    ) {
+    private func chunkDidRender(_ index: Int) {
+        rebuildTimeline()
+        guard index == currentChunkIndex else {
+            updateNowPlaying()
+            return
+        }
+
+        isPreparing = false
+        isBuffering = false
+        applyPendingResumeIfNeeded()
+        refreshCurrentTimeFromChunk()
+        updateTimeline(at: currentTime)
+
+        if installCurrentPlayerIfNeeded() {
+            if wantsPlayback {
+                _ = startCurrentPlayer()
+            } else {
+                isSpeaking = false
+                isPaused = true
+                updateNowPlaying()
+            }
+        } else {
+            isSpeaking = false
+            isPaused = true
+            updateNowPlaying()
+        }
+    }
+
+    private func chunkDidFail(_ index: Int) {
+        failedChunks.insert(index)
+        if index == currentChunkIndex {
+            isPreparing = false
+            isBuffering = false
+            isSpeaking = false
+            isPaused = true
+            isFinished = false
+            wantsPlayback = false
+            errorMessage = "Narration could not be prepared. Try again."
+            if isSessionActive {
+                releaseDuckingWhilePaused()
+            }
+        } else {
+            // The current chunk keeps playing; only the background synthesis
+            // for this article stops until the next request retries it.
+            errorMessage = "Narration could not be prepared. Try again."
+        }
+        updateNowPlaying()
+    }
+
+    private func applyPendingResumeIfNeeded() {
+        guard let resume = pendingResume else { return }
+        pendingResume = nil
+        guard let timeline,
+              let sentence = timeline.sentences.first(where: { $0.id == resume.sentenceID }) else {
+            return
+        }
+        let start = timeline.chunkStart(at: currentChunkIndex)
+        let duration = max(0.001, sentence.end - sentence.start)
+        let target = sentence.start + duration * resume.fraction
+        currentPositionInChunk = min(
+            max(target - start, 0),
+            max(chunkDuration(for: currentChunkIndex), 0)
+        )
+    }
+
+    private func installCurrentPlayerIfNeeded() -> Bool {
+        if let audioPlayer, playerChunkIndex == currentChunkIndex {
+            return true
+        }
+        guard makePlayer(forChunk: currentChunkIndex) != nil else {
+            return false
+        }
+        return true
+    }
+
+    private func makePlayer(forChunk index: Int) -> AVAudioPlayer? {
+        guard let rendered = renderedChunks[index] else { return nil }
         do {
             let player = try AVAudioPlayer(contentsOf: rendered.fileURL)
             player.delegate = self
             player.prepareToPlay()
-
-            if let old = audioURL, old != rendered.fileURL {
-                try? FileManager.default.removeItem(at: old)
-            }
             audioPlayer?.delegate = nil
             audioPlayer?.stop()
             audioPlayer = player
-            audioURL = rendered.fileURL
-            renderedVoiceIdentifier = voice
-            renderedSpeed = speed
-            renderedPitch = pitch
-            renderingVoiceIdentifier = nil
-            renderingSpeed = nil
-            renderingPitch = nil
-            isPreparing = false
-            isSpeaking = false
-            isPaused = pendingPaused
-            isFinished = pendingFinished
-            let shouldPlay = shouldPlayWhenReady
-            shouldPlayWhenReady = false
-            pendingPaused = false
-            pendingFinished = false
-            totalDuration = player.duration
-            timeline = script.map {
-                NarrationTimeline.build(script: $0, duration: player.duration)
-            }
-            currentTime = 0
-            progress = 0
-            applyResumeIfNeeded()
-            if shouldPlay {
-                play()
-            } else {
-                if isFinished {
-                    currentTime = totalDuration
-                    progress = 1
-                    currentWordRange = nil
-                    currentWordText = nil
-                }
-                updateNowPlaying()
-            }
+            playerChunkIndex = index
+            player.currentTime = min(
+                max(currentPositionInChunk, 0),
+                max(player.duration, 0)
+            )
+            return player
         } catch {
-            try? FileManager.default.removeItem(at: rendered.fileURL)
-            failRender()
+            errorMessage = "Narration audio could not be decoded."
+            return nil
         }
     }
 
-    private func failRender() {
-        isPreparing = false
-        isSpeaking = false
+    @discardableResult
+    private func startCurrentPlayer() -> Bool {
+        guard installCurrentPlayerIfNeeded(), let player = audioPlayer else {
+            isSpeaking = false
+            isPaused = true
+            return false
+        }
+        guard activateSession() else {
+            wantsPlayback = false
+            isSpeaking = false
+            isPaused = true
+            return false
+        }
+        guard player.play() else {
+            errorMessage = "Narration could not start audio playback."
+            isSpeaking = false
+            isPaused = true
+            wantsPlayback = false
+            return false
+        }
+        isSpeaking = true
         isPaused = false
-        renderingVoiceIdentifier = nil
-        renderingSpeed = nil
-        renderingPitch = nil
-        shouldPlayWhenReady = false
-        pendingPaused = false
-        pendingFinished = false
-        errorMessage = "Narration could not be prepared. Try again."
+        isFinished = false
+        isBuffering = false
+        startProgressTask()
         updateNowPlaying()
+        return true
+    }
+
+    private func deleteRenderedChunks() {
+        for rendered in renderedChunks.values {
+            try? FileManager.default.removeItem(at: rendered.fileURL)
+        }
+        renderedChunks.removeAll()
+    }
+
+    private func stopCurrentPlayer() {
+        audioPlayer?.delegate = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        playerChunkIndex = nil
     }
 
     // MARK: - Playback state
+
+    private var isAtEnd: Bool {
+        guard !chunks.isEmpty, totalDuration > 0 else { return false }
+        guard currentChunkIndex == chunks.count - 1 else { return false }
+        let duration = chunkDuration(for: currentChunkIndex)
+        return currentPositionInChunk >= max(0, duration - 0.05)
+    }
+
+    private func resetToStart() {
+        stopCurrentPlayer()
+        stopProgressTask()
+        isSpeaking = false
+        isBuffering = false
+        isFinished = false
+        isPaused = false
+        isPreparing = false
+        currentChunkIndex = 0
+        currentPositionInChunk = 0
+        pendingResume = nil
+        currentTime = 0
+        progress = 0
+        updateTimeline(at: 0)
+    }
 
     private func seekToSentence(_ sentence: NarrationSentence) {
         guard let timeline, let target = timeline.sentences.first(where: { $0.id == sentence.id }) else {
             return
         }
         seek(seconds: target.start)
+    }
+
+    private func seek(toChunk index: Int, offset: TimeInterval, play: Bool? = nil) {
+        guard let plan, plan.chunks.indices.contains(index) else { return }
+        if let play {
+            wantsPlayback = play
+        }
+        pendingResume = nil
+        currentChunkIndex = index
+        currentPositionInChunk = min(max(offset, 0), max(chunkDuration(for: index), 0))
+
+        if isPreparing {
+            rebuildTimeline()
+            isPaused = !wantsPlayback
+            requestRender(of: index)
+            updateNowPlaying()
+            return
+        }
+
+        stopCurrentPlayer()
+        stopProgressTask()
+        isSpeaking = false
+        isFinished = false
+        isBuffering = false
+        isPaused = false
+
+        rebuildTimeline()
+
+        if renderedChunks[index] != nil {
+            _ = installCurrentPlayerIfNeeded()
+            if wantsPlayback {
+                _ = startCurrentPlayer()
+            } else {
+                isPaused = true
+            }
+            updateNowPlaying()
+            return
+        }
+
+        if failedChunks.contains(index) {
+            failedChunks.remove(index)
+            errorMessage = nil
+        }
+        isBuffering = true
+        isPaused = !wantsPlayback
+        if isSessionActive {
+            releaseDuckingWhilePaused()
+        }
+        requestRender(of: index)
+        updateNowPlaying()
+    }
+
+    private func chunkIndex(forSentenceID id: Int) -> Int? {
+        guard let plan else { return nil }
+        return plan.chunks.firstIndex { $0.sentenceIDs.contains(id) }
     }
 
     private func currentResume() -> PendingResume? {
@@ -446,84 +883,67 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         return PendingResume(sentenceID: currentSentenceID, fraction: fraction)
     }
 
-    private func applyResumeIfNeeded() {
-        guard let resume = pendingResume,
-              let timeline,
-              let sentence = timeline.sentences.first(where: { $0.id == resume.sentenceID }) else {
-            pendingResume = nil
-            updateTimeline(at: 0)
-            return
-        }
-        pendingResume = nil
-        let time = sentence.start + (sentence.end - sentence.start) * resume.fraction
-        audioPlayer?.currentTime = time
-        currentTime = time
-        progress = totalDuration > 0 ? time / totalDuration : 0
-        updateTimeline(at: time)
-    }
-
-    private func stopCurrentAudio(keepScript: Bool) {
-        audioPlayer?.delegate = nil
+    private func finishPlayback() {
         audioPlayer?.stop()
-        audioPlayer = nil
         stopProgressTask()
-        if let audioURL {
-            try? FileManager.default.removeItem(at: audioURL)
-            self.audioURL = nil
+        if let last = chunks.indices.last {
+            currentChunkIndex = last
+            currentPositionInChunk = chunkDuration(for: last)
         }
-        timeline = nil
         isSpeaking = false
         isPaused = false
-        isFinished = false
-        isPreparing = true
-        currentTime = 0
-        progress = 0
-        totalDuration = 0
-        renderedVoiceIdentifier = nil
-        renderedSpeed = nil
-        renderedPitch = nil
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        if !keepScript {
-            script = nil
-        }
+        isFinished = true
+        isBuffering = false
+        isPreparing = false
+        wantsPlayback = false
+        currentWordRange = nil
+        currentWordText = nil
+        currentTime = totalDuration
+        progress = totalDuration > 0 ? 1 : 0
+        updateTimeline(at: currentTime)
+        updateNowPlaying()
+        deactivateSession()
     }
 
     private func haltPlayback() {
         renderTask?.cancel()
         renderTask = nil
-        generation += 1
-        stopCurrentAudio(keepScript: true)
-        progressTask?.cancel()
-        progressTask = nil
-        isPreparing = false
-        shouldPlayWhenReady = false
-        pendingPaused = false
-        pendingFinished = false
+        renderingChunkIndex = nil
+        renderEpoch += 1
+        stopCurrentPlayer()
+        stopProgressTask()
+        deleteRenderedChunks()
+        failedChunks.removeAll()
+        chunkEstimates.removeAll()
+        renderQueue.removeAll()
+        plan = nil
+        chunks = []
+        chapters = []
+        readTimeMinutes = nil
+        timeline = nil
         pendingResume = nil
-        resumeAfterInterruption = false
-        renderingVoiceIdentifier = nil
-        renderingSpeed = nil
-        renderingPitch = nil
+        wantsPlayback = false
+        isPreparing = false
+        isSpeaking = false
+        isPaused = false
+        isFinished = false
+        isBuffering = false
+        currentChunkIndex = 0
+        currentPositionInChunk = 0
         currentSentenceID = nil
         currentParagraphID = nil
         currentWordRange = nil
         currentWordText = nil
+        currentTime = 0
+        totalDuration = 0
+        progress = 0
+        resumeAfterInterruption = false
+        activeVoiceIdentifier = nil
+        activeSpeed = 1
+        activePitch = 1
+        errorMessage = nil
         deactivateSession()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-    }
-
-    private func finishPlayback() {
-        audioPlayer?.stop()
-        isSpeaking = false
-        isPaused = false
-        isFinished = true
-        currentWordRange = nil
-        currentWordText = nil
-        stopProgressTask()
-        currentTime = totalDuration
-        progress = 1
-        updateNowPlaying()
-        deactivateSession()
     }
 
     private func updateTimeline(at time: TimeInterval) {
@@ -547,11 +967,10 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     private func refreshFromPlayer() {
-        guard let audioPlayer else { return }
-        let time = min(max(audioPlayer.currentTime, 0), max(audioPlayer.duration, 0))
-        currentTime = time
-        progress = totalDuration > 0 ? min(max(time / totalDuration, 0), 1) : 0
-        updateTimeline(at: time)
+        guard let audioPlayer, playerChunkIndex == currentChunkIndex else { return }
+        currentPositionInChunk = min(max(audioPlayer.currentTime, 0), max(audioPlayer.duration, 0))
+        refreshCurrentTimeFromChunk()
+        updateTimeline(at: currentTime)
     }
 
     private func startProgressTask() {
@@ -577,6 +996,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try session.setActive(true)
+            isSessionActive = true
             return true
         } catch {
             errorMessage = "Narration could not start audio playback."
@@ -591,13 +1011,16 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             // The system can refuse deactivation while another route is settling;
             // playback has already stopped, so this is not a user-facing failure.
         }
+        isSessionActive = false
     }
 
     private func releaseDuckingWhilePaused() {
+        guard isSessionActive else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
             try session.setActive(true)
+            isSessionActive = true
         } catch {
             // The paused audio is still controlled by Now Playing; a failed
             // category change must not stop the user from resuming.
@@ -625,13 +1048,15 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     private func handleInterruption(type: AVAudioSession.InterruptionType, optionsRaw: UInt) {
         switch type {
         case .began:
-            resumeAfterInterruption = isSpeaking
-            if isSpeaking { pause() }
+            resumeAfterInterruption = wantsPlayback || isSpeaking
+            if isSpeaking || wantsPlayback {
+                pause()
+            }
         case .ended:
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
             let shouldResume = resumeAfterInterruption
             resumeAfterInterruption = false
-            if options.contains(.shouldResume), shouldResume, isPaused, audioPlayer != nil {
+            if options.contains(.shouldResume), shouldResume, isPaused {
                 play()
             }
         @unknown default:
@@ -682,15 +1107,16 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     private func updateNowPlaying() {
-        guard let audioPlayer, script != nil, !title.isEmpty else {
+        guard let script, !script.sentences.isEmpty, !title.isEmpty,
+              audioPlayer != nil || isSpeaking || isPaused || isBuffering || isFinished else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
 
-        let duration = max(totalDuration, audioPlayer.duration)
+        let duration = max(totalDuration, 0)
         let elapsed = isFinished
             ? duration
-            : min(max(audioPlayer.currentTime, 0), max(duration, 0))
+            : min(max(currentTime, 0), duration)
         let rate: Double = isSpeaking ? 1 : 0
 
         var info: [String: Any] = [
@@ -716,8 +1142,9 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         let playerID = ObjectIdentifier(player)
         Task { @MainActor [weak self] in
             guard let self, let current = self.audioPlayer,
-                  ObjectIdentifier(current) == playerID else { return }
-            self.finishPlayback()
+                  ObjectIdentifier(current) == playerID,
+                  self.playerChunkIndex == self.currentChunkIndex else { return }
+            self.advanceAfterChunk()
         }
     }
 
@@ -725,9 +1152,60 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         let playerID = ObjectIdentifier(player)
         Task { @MainActor [weak self] in
             guard let self, let current = self.audioPlayer,
-                  ObjectIdentifier(current) == playerID else { return }
+                  ObjectIdentifier(current) == playerID,
+                  self.playerChunkIndex == self.currentChunkIndex else { return }
             self.errorMessage = "Narration audio could not be decoded."
             self.finishPlayback()
         }
+    }
+
+    private func advanceAfterChunk() {
+        guard let plan else {
+            finishPlayback()
+            return
+        }
+        let next = currentChunkIndex + 1
+        guard next < plan.chunks.count else {
+            finishPlayback()
+            return
+        }
+
+        audioPlayer?.delegate = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        playerChunkIndex = nil
+        stopProgressTask()
+        isSpeaking = false
+        pendingResume = nil
+        currentChunkIndex = next
+        currentPositionInChunk = 0
+        rebuildTimeline()
+        refreshCurrentTimeFromChunk()
+        updateTimeline(at: currentTime)
+
+        if renderedChunks[next] != nil {
+            isBuffering = false
+            if wantsPlayback {
+                if !startCurrentPlayer() {
+                    updateNowPlaying()
+                }
+            } else {
+                isPaused = true
+                updateNowPlaying()
+            }
+            return
+        }
+
+        isBuffering = true
+        isPaused = !wantsPlayback
+        if failedChunks.contains(next) {
+            failedChunks.remove(next)
+            errorMessage = nil
+        }
+        if isSessionActive {
+            releaseDuckingWhilePaused()
+        }
+        requestRender(of: next)
+        updateNowPlaying()
     }
 }

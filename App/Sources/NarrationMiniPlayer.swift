@@ -22,6 +22,10 @@ struct NarrationMiniPlayer: View {
                         Text("Preparing narration…")
                             .font(.caption2)
                             .foregroundStyle(theme.textSecondary)
+                    } else if narration.isBuffering {
+                        Text("Preparing this chapter…")
+                            .font(.caption2)
+                            .foregroundStyle(theme.textSecondary)
                     } else {
                         ProgressView(value: max(0, min(1, narration.progress)), total: 1)
                             .tint(theme.primary)
@@ -41,10 +45,10 @@ struct NarrationMiniPlayer: View {
                 Button {
                     narration.toggle()
                 } label: {
-                    Image(systemName: narration.isSpeaking ? "pause.fill" : "play.fill")
+                    Image(systemName: narration.isPlaying ? "pause.fill" : "play.fill")
                         .frame(width: 40, height: 40)
                 }
-                .accessibilityLabel(narration.isSpeaking ? "Pause narration" : "Play narration")
+                .accessibilityLabel(narration.isPlaying ? "Pause narration" : "Play narration")
             }
 
             Button {
