@@ -21,8 +21,6 @@ struct HomeView: View {
                         .padding(.vertical, 72)
                 } else if feed.posts.isEmpty {
                     emptyState(forum: forum, theme: theme)
-                } else if theme.usesCardGrid {
-                    EAPostGrid(posts: feed.posts, theme: theme)
                 } else {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(feed.posts.enumerated()), id: \.element.id) { index, post in
@@ -37,7 +35,6 @@ struct HomeView: View {
                             }
                         }
                     }
-                    .background(theme.paper)
                     .overlay(alignment: .top) {
                         Rectangle().fill(theme.hairline).frame(height: 0.5)
                     }
@@ -118,116 +115,8 @@ struct HomeView: View {
         .foregroundStyle(theme.textSecondary)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(theme.paper)
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.hairline).frame(height: 0.5)
         }
-    }
-}
-
-private struct EAPostGrid: View {
-    let posts: [LWPost]
-    let theme: ForumTheme
-
-    var body: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 156), spacing: 12)],
-            alignment: .leading,
-            spacing: 12
-        ) {
-            ForEach(posts) { post in
-                NavigationLink(value: post) {
-                    EAPostCard(post: post, theme: theme)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 12)
-    }
-}
-
-private struct EAPostCard: View {
-    let post: LWPost
-    let theme: ForumTheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            image
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(post.title)
-                    .font(.system(.headline, weight: .bold))
-                    .foregroundStyle(theme.textPrimary)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text("\(post.authorLine) · \(post.ageText()) · \(post.readTimeText)")
-                    .font(.caption)
-                    .foregroundStyle(theme.textSecondary)
-                    .lineLimit(2)
-
-                HStack(spacing: 8) {
-                    Text("\(post.scoreText) pts")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.primary)
-                    Spacer(minLength: 4)
-                    Image(systemName: "bubble.right")
-                        .imageScale(.small)
-                    Text(commentText)
-                }
-                .font(.caption)
-                .foregroundStyle(theme.textSecondary)
-            }
-            .padding(10)
-        }
-        .background(theme.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(theme.hairline, lineWidth: 0.6)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(post.title). \(post.authorLine). \(post.ageText()). \(post.readTimeText). \(post.scoreText) points. \(commentText).")
-    }
-
-    @ViewBuilder
-    private var image: some View {
-        if let url = post.imageURL {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let loaded):
-                    loaded.resizable().scaledToFill()
-                case .failure:
-                    imagePlaceholder
-                default:
-                    imagePlaceholder
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 112)
-            .clipped()
-        } else {
-            imagePlaceholder
-        }
-    }
-
-    private var imagePlaceholder: some View {
-        ZStack {
-            theme.primary.opacity(0.12)
-            Image(systemName: "lightbulb")
-                .font(.title2)
-                .foregroundStyle(theme.primary.opacity(0.65))
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 112)
-    }
-
-    private var commentText: String {
-        guard let count = post.commentCount else { return "Comments" }
-        if count == 0 { return "No comments" }
-        if count == 1 { return "1 comment" }
-        return "\(count) comments"
     }
 }

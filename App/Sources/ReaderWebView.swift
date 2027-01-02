@@ -18,6 +18,8 @@ struct ReaderWebView: UIViewRepresentable {
     var isDyslexiaEnabled = false
     var readerLineSpacing: Double = 1.65
     var focusLineController: ReaderFocusLineController? = nil
+    var chapterController: ReaderChapterController? = nil
+    var showsVerticalScrollIndicator = true
     var vote: PostVoteState? = nil
     var voterSignedIn: Bool = false
     var isVoting: Bool = false
@@ -26,6 +28,8 @@ struct ReaderWebView: UIViewRepresentable {
     var isNoteGestureEnabled = false
     var onEdgeNote: (PostNoteAnchor?) -> Void = { _ in }
     var onNoteSelected: (UUID) -> Void = { _ in }
+    /// (vertical content offset, 0...1 reading progress).
+    var onScroll: (CGFloat, CGFloat) -> Void = { _, _ in }
     let onOpenURL: (URL) -> Void
     let onLoadFinished: () -> Void
     let onLoadFailed: () -> Void
@@ -60,10 +64,13 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.readerLineSpacing = readerLineSpacing
         context.coordinator.focusLineController = focusLineController
         focusLineController?.attach(webView)
+        context.coordinator.chapterController = chapterController
+        chapterController?.attach(webView)
         context.coordinator.noteMarks = noteMarks
         context.coordinator.isNoteGestureEnabled = isNoteGestureEnabled
         context.coordinator.onEdgeNote = onEdgeNote
         context.coordinator.onNoteSelected = onNoteSelected
+        context.coordinator.onScroll = onScroll
         configuration.userContentController.add(context.coordinator, name: "posteriorVote")
         configuration.userContentController.add(context.coordinator, name: "posteriorNotes")
 
@@ -86,6 +93,8 @@ struct ReaderWebView: UIViewRepresentable {
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.keyboardDismissMode = .onDrag
+        webView.scrollView.showsVerticalScrollIndicator = showsVerticalScrollIndicator
+        context.coordinator.observeScroll()
         webView.allowsBackForwardNavigationGestures = false
         webView.accessibilityIdentifier = "readerWebView"
         webView.accessibilityLabel = "Article"
@@ -111,6 +120,8 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.readerLineSpacing = readerLineSpacing
         context.coordinator.focusLineController = focusLineController
         focusLineController?.attach(webView)
+        context.coordinator.chapterController = chapterController
+        chapterController?.attach(webView)
         context.coordinator.vote = vote
         context.coordinator.voterSignedIn = voterSignedIn
         context.coordinator.isVoting = isVoting
@@ -120,7 +131,9 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.edgeGestureRecognizer?.isEnabled = isNoteGestureEnabled
         context.coordinator.onEdgeNote = onEdgeNote
         context.coordinator.onNoteSelected = onNoteSelected
+        context.coordinator.onScroll = onScroll
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
+        webView.scrollView.showsVerticalScrollIndicator = showsVerticalScrollIndicator
         if context.coordinator.requestID != requestID {
             context.coordinator.load(pageURL, requestID: requestID, in: webView, readAccessURL: readAccessURL)
         }
@@ -139,6 +152,8 @@ struct ReaderWebView: UIViewRepresentable {
         controller.removeScriptMessageHandler(forName: "posteriorNotes")
         coordinator.focusLineController?.detach()
         coordinator.focusLineController = nil
+        coordinator.chapterController?.detach()
+        coordinator.chapterController = nil
         coordinator.teardown()
     }
 
@@ -155,13 +170,16 @@ struct ReaderWebView: UIViewRepresentable {
         var isNoteGestureEnabled = false
         var onEdgeNote: (PostNoteAnchor?) -> Void = { _ in }
         var onNoteSelected: (UUID) -> Void = { _ in }
+        var onScroll: (CGFloat, CGFloat) -> Void = { _, _ in }
         weak var webView: WKWebView?
+        private var scrollObservation: NSKeyValueObservation?
         weak var edgeGestureRecognizer: UIScreenEdgePanGestureRecognizer?
         var requestID: UUID?
         var readerFontSize: Double = 19
         var isDyslexiaEnabled = false
         var readerLineSpacing: Double = 1.65
         var focusLineController: ReaderFocusLineController?
+        var chapterController: ReaderChapterController?
         private var loadedPageURL: URL?
         private var navigationGate = ReaderNavigationGate()
         var didLoad = false
@@ -198,6 +216,7 @@ struct ReaderWebView: UIViewRepresentable {
                 "window.posteriorRefreshNoteMarks && window.posteriorRefreshNoteMarks();",
                 completionHandler: nil
             )
+            focusLineController?.invalidate()
             lastAppliedScale = scale
         }
 
@@ -209,6 +228,7 @@ struct ReaderWebView: UIViewRepresentable {
             window.posteriorRefreshNoteMarks && window.posteriorRefreshNoteMarks();
             """
             webView.evaluateJavaScript(script, completionHandler: nil)
+            focusLineController?.invalidate()
         }
 
         func applyVoteState(to webView: WKWebView) {
@@ -220,6 +240,26 @@ struct ReaderWebView: UIViewRepresentable {
             }
             """
             webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+
+        func observeScroll() {
+            guard let scrollView = webView?.scrollView else { return }
+            scrollObservation?.invalidate()
+            scrollObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, change in
+                guard let self, let offset = change.newValue?.y else { return }
+                Task { @MainActor in
+                    self.reportScroll(offset)
+                }
+            }
+        }
+
+        private func reportScroll(_ offset: CGFloat) {
+            guard let scrollView = webView?.scrollView else { return }
+            let viewport = scrollView.bounds.height
+            let content = scrollView.contentSize.height
+            let maxOffset = max(1, content - viewport)
+            let progress = min(max(offset / maxOffset, 0), 1)
+            onScroll(offset, progress)
         }
 
         func applyNoteMarks(to webView: WKWebView) {
@@ -338,6 +378,9 @@ struct ReaderWebView: UIViewRepresentable {
             if let focusLineController {
                 Task { await focusLineController.sync() }
             }
+            if let chapterController {
+                Task { await chapterController.refresh() }
+            }
             onLoadFinished()
         }
 
@@ -416,6 +459,8 @@ struct ReaderWebView: UIViewRepresentable {
         }
 
         func teardown() {
+            scrollObservation?.invalidate()
+            scrollObservation = nil
             edgeGestureRecognizer?.isEnabled = false
             if let edgeGestureRecognizer, let view = edgeGestureRecognizer.view {
                 view.removeGestureRecognizer(edgeGestureRecognizer)

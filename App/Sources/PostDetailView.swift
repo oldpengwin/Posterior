@@ -26,6 +26,11 @@ struct PostDetailView: View {
     @State private var notesContext: NotesDrawerContext?
     @State private var notesSelectedEntryID: UUID?
     @State private var isOpeningNotes = false
+    @State private var isAudioBarCollapsed = false
+    @State private var isMiniPlayerCollapsed = false
+    @State private var lastReaderOffset: CGFloat = 0
+    @State private var readerProgress: Double = 0
+    @State private var chapterController = ReaderChapterController()
     @State private var browserRequest: BrowserRequest?
     @State private var focusLineController = ReaderFocusLineController()
     @State private var detailAlert: DetailAlert?
@@ -71,6 +76,8 @@ struct PostDetailView: View {
                         isDyslexiaEnabled: app.settings.dyslexiaMode,
                         readerLineSpacing: app.settings.readerLineSpacing,
                         focusLineController: focusLineController,
+                        chapterController: chapterController,
+                        showsVerticalScrollIndicator: false,
                         vote: postVote,
                         voterSignedIn: app.isSignedIn,
                         isVoting: isVoting,
@@ -79,6 +86,10 @@ struct PostDetailView: View {
                         isNoteGestureEnabled: document?.kind == .post,
                         onEdgeNote: { anchor in handleEdgeNote(anchor) },
                         onNoteSelected: { entryID in openNoteFromMark(entryID) },
+                        onScroll: { offset, progress in
+                            readerProgress = progress
+                            handleReaderScroll(offset)
+                        },
                         onOpenURL: { handleReaderURL($0) },
                         onLoadFinished: { pageIsReady = true },
                         onLoadFailed: { webViewFailed = true }
@@ -108,6 +119,15 @@ struct PostDetailView: View {
                             }
                         )
                     }
+
+                    if pageIsReady {
+                        ChapterScrubber(
+                            chapters: chapterController.chapters,
+                            progress: readerProgress,
+                            theme: theme,
+                            onJump: { id in chapterController.scroll(to: id) }
+                        )
+                    }
                 }
             }
         }
@@ -116,15 +136,21 @@ struct PostDetailView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if document != nil {
                 VStack(spacing: 0) {
-                    audioBar
+                    if !isAudioBarCollapsed {
+                        audioBar
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     // On a post the mini player belongs between the Listen /
                     // RSVP / Noise bar and the tab bar. RootView hides its
-                    // global accessory while this view is on screen.
-                    if app.narration.isActive {
+                    // global inset while this view is on screen.
+                    if app.narration.isActive, !isMiniPlayerCollapsed {
                         NarrationMiniPlayer { showNarration = true }
-                            .background(.bar)
+                            .background(theme.page)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
+                .animation(.easeOut(duration: 0.18), value: isAudioBarCollapsed)
+                .animation(.easeOut(duration: 0.18), value: isMiniPlayerCollapsed)
             }
         }
         .overlay {
@@ -228,6 +254,8 @@ struct PostDetailView: View {
         }
         .onAppear {
             app.isPostDetailVisible = true
+            isAudioBarCollapsed = false
+            isMiniPlayerCollapsed = false
         }
         .onChange(of: app.settings.focusLineEnabled) { _, enabled in
             guard enabled else { return }
@@ -336,6 +364,44 @@ struct PostDetailView: View {
             openURL(url)
         default:
             break
+        }
+    }
+
+    /// Collapse the reading chrome in order while scrolling the article:
+    /// the three reading options first, then the narration mini player. The
+    /// tab bar belongs to RootView and is never part of this collapse.
+    private func handleReaderScroll(_ offset: CGFloat) {
+        let delta = offset - lastReaderOffset
+        lastReaderOffset = offset
+        guard abs(delta) >= 6 else { return }
+
+        if delta > 0 {
+            if offset > 70, !isAudioBarCollapsed {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    isAudioBarCollapsed = true
+                }
+            } else if offset > 220, app.narration.isActive, !isMiniPlayerCollapsed {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    isMiniPlayerCollapsed = true
+                }
+            }
+        } else {
+            if isMiniPlayerCollapsed {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    isMiniPlayerCollapsed = false
+                }
+            } else if isAudioBarCollapsed, offset < 140 {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    isAudioBarCollapsed = false
+                }
+            }
+        }
+
+        if offset <= 8 {
+            withAnimation(.easeOut(duration: 0.18)) {
+                isAudioBarCollapsed = false
+                isMiniPlayerCollapsed = false
+            }
         }
     }
 

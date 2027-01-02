@@ -8,6 +8,14 @@ import PosteriorCore
 /// are kept so the controller can expose a global timeline even while later
 /// chunks are still only estimated.
 struct NarrationTimeline: Sendable {
+    /// How far ahead of the spoken moment the word-highlight range is resolved.
+    /// The player progress sampler ticks at 10 Hz while narration is speaking,
+    /// so without a lead the highlight can arrive a full tick after the word
+    /// has started. This one-tick lead switches it just before the next word is
+    /// heard. The lookup is sentence-scoped, so the lead never pulls in a word
+    /// from the next sentence or jumps a sentence boundary.
+    static let wordHighlightLead: TimeInterval = 0.1
+
     struct TimedWord: Sendable {
         let text: String
         let range: NSRange
@@ -57,8 +65,9 @@ struct NarrationTimeline: Sendable {
 
     func word(at time: TimeInterval, in sentence: TimedSentence) -> TimedWord? {
         guard let first = sentence.words.first else { return nil }
-        guard time > first.start else { return first }
-        return sentence.words.last { $0.start <= time } ?? sentence.words.last
+        let target = time + Self.wordHighlightLead
+        guard target > first.start else { return first }
+        return sentence.words.last { $0.start <= target } ?? sentence.words.last
     }
 
     /// Chunk containing a global time. `nil` only for a whole-script timeline
@@ -370,16 +379,20 @@ extension NarrationTimeline {
 /// it a timestamp whenever the current chapter or paragraph changes.
 struct NarrationChapterScrollSnap: Equatable, Sendable {
     enum Action: Equatable, Sendable {
-        /// Entered a new chapter: scroll to its heading and start the hold.
+        /// Scroll to the chapter heading and start the hold.
         case snap
         /// Inside the post-snap hold: suppress follow scrolling.
         case hold
-        /// No new chapter and no hold: follow the current paragraph.
+        /// No snap and no hold: follow the current paragraph.
         case follow
     }
 
     private(set) var chapterID: Int?
     private(set) var holdUntil: TimeInterval
+    /// The chapter whose start has already been re-asserted once its entry
+    /// hold ended. Keeping this per chapter is what makes the settle step
+    /// repeat for every chapter instead of firing only at launch.
+    private(set) var settledChapterID: Int?
     let holdDuration: TimeInterval
 
     init(holdDuration: TimeInterval = 1.0) {
@@ -389,18 +402,25 @@ struct NarrationChapterScrollSnap: Equatable, Sendable {
 
     /// Records the chapter already on screen when the view appears. Only a
     /// later change of chapter snaps, so opening mid-chapter does not yank the
-    /// reader to the section start.
+    /// reader to the section start. The current chapter is also treated as
+    /// already settled: appearing mid-chapter must not schedule a heading
+    /// fetch-up either.
     mutating func prime(chapterID: Int?) {
         self.chapterID = chapterID
         holdUntil = -Double.greatestFiniteMagnitude
+        settledChapterID = chapterID
     }
 
+    /// Called for a chapter notification. A changed chapter always snaps,
+    /// including one that arrives while the previous chapter's hold is still
+    /// running; the hold restarts for the new chapter.
     @discardableResult
     mutating func update(chapterID newValue: Int?, now: TimeInterval) -> Action {
         guard newValue != chapterID else {
             return now < holdUntil ? .hold : .follow
         }
         chapterID = newValue
+        settledChapterID = nil
         guard newValue != nil else {
             // The lead before the first heading is not a chapter; follow it
             // normally and never show a section mark for it.
@@ -408,6 +428,21 @@ struct NarrationChapterScrollSnap: Equatable, Sendable {
             return .follow
         }
         holdUntil = now + holdDuration
+        return .snap
+    }
+
+    /// The action to take when the paragraph under the play head changes.
+    /// After the entry hold expires, the chapter start is re-asserted with one
+    /// `.snap` before `.follow` resumes smooth tracking. That settle pass is
+    /// what recovers the heading when the first scroll was missed, when the
+    /// reader scrolled away during the hold, or when the hold was still active
+    /// on the previous chapter. It is emitted once per chapter.
+    @discardableResult
+    mutating func followAction(at now: TimeInterval) -> Action {
+        guard let chapterID else { return .follow }
+        if now < holdUntil { return .hold }
+        guard settledChapterID != chapterID else { return .follow }
+        settledChapterID = chapterID
         return .snap
     }
 

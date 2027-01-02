@@ -200,4 +200,152 @@ final class NarrationChapterScrollSnapTests: XCTestCase {
         XCTAssertTrue(snap.allowsFollow(at: 1))
         XCTAssertEqual(snap.update(chapterID: 2, now: 1), .follow)
     }
+
+    func testEachChapterSettlesOnItsHeadingAfterTheHoldBeforeFollowing() {
+        var snap = NarrationChapterScrollSnap(holdDuration: 1)
+        snap.prime(chapterID: nil)
+
+        XCTAssertEqual(snap.update(chapterID: 0, now: 10), .snap)
+        XCTAssertEqual(snap.followAction(at: 10.5), .hold)
+        XCTAssertEqual(snap.followAction(at: 11.1), .snap)
+        XCTAssertEqual(snap.followAction(at: 11.2), .follow)
+
+        // The settle step must repeat for the next chapter, not just the
+        // first one; a chapter that arrived on top of a previous hold must
+        // still snap and then settle.
+        XCTAssertEqual(snap.update(chapterID: 1, now: 12), .snap)
+        XCTAssertEqual(snap.followAction(at: 12.4), .hold)
+        XCTAssertEqual(snap.followAction(at: 13.1), .snap)
+        XCTAssertEqual(snap.followAction(at: 13.2), .follow)
+    }
+
+    func testChapterChangeDuringAHoldStillSnapsAndSettles() {
+        var snap = NarrationChapterScrollSnap(holdDuration: 1)
+        snap.prime(chapterID: 0)
+        XCTAssertEqual(snap.update(chapterID: 0, now: 0.2), .follow)
+
+        // Chapter 1 starts before chapter 0's hold could ever settle.
+        XCTAssertEqual(snap.update(chapterID: 1, now: 4), .snap)
+        XCTAssertEqual(snap.followAction(at: 4.2), .hold)
+        XCTAssertEqual(snap.followAction(at: 5.1), .snap)
+        XCTAssertEqual(snap.followAction(at: 5.2), .follow)
+    }
+
+    func testSettleSnapFiresOnlyOncePerChapter() {
+        var snap = NarrationChapterScrollSnap(holdDuration: 1)
+        snap.prime(chapterID: nil)
+        XCTAssertEqual(snap.update(chapterID: 0, now: 0), .snap)
+        XCTAssertEqual(snap.followAction(at: 1.1), .snap)
+        XCTAssertEqual(snap.followAction(at: 1.2), .follow)
+        XCTAssertEqual(snap.followAction(at: 1.3), .follow)
+    }
+
+    func testPrimingMidChapterSchedulesNoSettleSnap() {
+        var snap = NarrationChapterScrollSnap(holdDuration: 1)
+        snap.prime(chapterID: 3)
+
+        XCTAssertEqual(snap.update(chapterID: 3, now: 0), .follow)
+        XCTAssertEqual(snap.followAction(at: 0.2), .follow)
+    }
+
+    func testReturningToTheLeadClearsAScheduledSettleSnap() {
+        var snap = NarrationChapterScrollSnap(holdDuration: 1)
+        snap.prime(chapterID: nil)
+        XCTAssertEqual(snap.update(chapterID: 1, now: 5), .snap)
+        XCTAssertEqual(snap.followAction(at: 5.5), .hold)
+
+        XCTAssertEqual(snap.update(chapterID: nil, now: 5.6), .follow)
+        XCTAssertEqual(snap.followAction(at: 6.5), .follow)
+
+        // A later chapter still gets its own snap and settle.
+        XCTAssertEqual(snap.update(chapterID: 2, now: 7), .snap)
+        XCTAssertEqual(snap.followAction(at: 8.1), .snap)
+    }
+}
+
+final class NarrationWordHighlightLeadTests: XCTestCase {
+    private func twoSentenceTimeline() -> NarrationTimeline {
+        let first = NarrationTimeline.TimedSentence(
+            id: 0,
+            paragraphIndex: 0,
+            text: "Alpha beta.",
+            start: 0,
+            end: 1,
+            words: [
+                NarrationTimeline.TimedWord(
+                    text: "Alpha",
+                    range: NSRange(location: 0, length: 5),
+                    start: 0,
+                    end: 0.45
+                ),
+                NarrationTimeline.TimedWord(
+                    text: "beta",
+                    range: NSRange(location: 6, length: 4),
+                    start: 0.45,
+                    end: 1
+                )
+            ]
+        )
+        let second = NarrationTimeline.TimedSentence(
+            id: 1,
+            paragraphIndex: 0,
+            text: "Gamma delta.",
+            start: 1,
+            end: 1.8,
+            words: [
+                NarrationTimeline.TimedWord(
+                    text: "Gamma",
+                    range: NSRange(location: 0, length: 5),
+                    start: 1,
+                    end: 1.4
+                ),
+                NarrationTimeline.TimedWord(
+                    text: "delta",
+                    range: NSRange(location: 6, length: 5),
+                    start: 1.4,
+                    end: 1.8
+                )
+            ]
+        )
+        return NarrationTimeline(sentences: [first, second], duration: 1.8)
+    }
+
+    func testHighlightLeadIsSmallAndNamed() {
+        XCTAssertGreaterThan(NarrationTimeline.wordHighlightLead, 0)
+        XCTAssertLessThan(NarrationTimeline.wordHighlightLead, 0.25)
+    }
+
+    func testHighlightSwitchesToTheNextWordOneLeadBeforeItStarts() {
+        let timeline = twoSentenceTimeline()
+        let sentence = timeline.sentences[0]
+        let lead = NarrationTimeline.wordHighlightLead
+        let nextWordStart: TimeInterval = 0.45
+
+        XCTAssertEqual(
+            timeline.word(at: nextWordStart - lead - 0.01, in: sentence)?.text,
+            "Alpha"
+        )
+        XCTAssertEqual(
+            timeline.word(at: nextWordStart - lead + 0.01, in: sentence)?.text,
+            "beta"
+        )
+        XCTAssertEqual(timeline.word(at: nextWordStart, in: sentence)?.text, "beta")
+    }
+
+    func testHighlightLeadDoesNotCrossASentenceBoundary() {
+        let timeline = twoSentenceTimeline()
+        let lead = NarrationTimeline.wordHighlightLead
+
+        // Just before the boundary the highlight still resolves inside the
+        // first sentence, even though time + lead is already past its end.
+        let lastOfFirst = timeline.sentence(at: 1 - lead / 2)
+        XCTAssertEqual(lastOfFirst?.id, 0)
+        XCTAssertEqual(timeline.word(at: 1 - lead / 2, in: lastOfFirst!)?.text, "beta")
+
+        // At the boundary the second sentence becomes current and its own
+        // first word is highlighted; no word is skipped or carried over.
+        let firstOfSecond = timeline.sentence(at: 1)
+        XCTAssertEqual(firstOfSecond?.id, 1)
+        XCTAssertEqual(timeline.word(at: 1, in: firstOfSecond!)?.text, "Gamma")
+    }
 }

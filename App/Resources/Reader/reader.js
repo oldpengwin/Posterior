@@ -393,7 +393,7 @@
       for (var i = 0; i < rects.length; i += 1) {
         var rect = rects[i];
         if (rect.width > 4 && rect.height > 4) {
-          raw.push({ top: rect.top, height: rect.height });
+          raw.push({ top: rect.top + window.scrollY, height: rect.height });
         }
       }
     }
@@ -406,6 +406,37 @@
       }
     }
     return lines;
+  };
+
+  // Headings already rendered in the article: the chapter quick-scroll uses
+  // these directly rather than re-parsing the source.
+  window.posteriorChapters = function () {
+    var body = document.querySelector(".post-body");
+    if (!body) { return []; }
+    var headings = body.querySelectorAll("h1, h2, h3, h4, h5, h6");
+    var max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    var out = [];
+    for (var i = 0; i < headings.length; i += 1) {
+      var el = headings[i];
+      var title = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (!title) { continue; }
+      var top = el.getBoundingClientRect().top + window.scrollY;
+      el.setAttribute("data-posterior-chapter", String(i));
+      out.push({
+        id: i,
+        title: title,
+        top: top,
+        fraction: Math.min(1, Math.max(0, top / max))
+      });
+    }
+    return out;
+  };
+
+  window.posteriorScrollToChapter = function (id) {
+    var el = document.querySelector('[data-posterior-chapter="' + id + '"]');
+    if (!el) { return; }
+    var top = el.getBoundingClientRect().top + window.scrollY - 12;
+    window.scrollTo({ top: top, behavior: "smooth" });
   };
 
   function boot() {

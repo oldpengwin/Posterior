@@ -22,12 +22,16 @@ struct NotesTabView: View {
     @State private var importedPostID: String?
     @State private var isImporting = false
 
+    private var theme: ForumTheme {
+        app.selectedForum.theme
+    }
+
     var body: some View {
         Group {
             if app.notes.isLoading, app.notes.notes.isEmpty {
                 ProgressView("Opening your notes")
-                    .font(AppTypography.ui(.subheadline))
-                    .foregroundStyle(Color.lwTextSecondary)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if app.notes.notes.isEmpty {
                 emptyState
@@ -36,7 +40,7 @@ struct NotesTabView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.lwPage.ignoresSafeArea())
+        .background(theme.page.ignoresSafeArea())
         .navigationTitle("Notes")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -158,7 +162,7 @@ struct NotesTabView: View {
                         NavigationLink {
                             NoteDetailView(postID: note.postID)
                         } label: {
-                            NoteRow(note: note)
+                            NoteRow(note: note, theme: theme)
                         }
 
                         if let url = app.notes.fileURL(for: note.postID) {
@@ -183,11 +187,11 @@ struct NotesTabView: View {
             } footer: {
                 Text("Notes stay on this device. Each post keeps one Markdown file; the marks on a post reopen the matching entry.")
             }
-            .listRowBackground(Color.lwPaper)
+            .listRowBackground(theme.paper)
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .background(Color.lwPage)
+        .background(theme.page)
         .refreshable {
             await app.notes.flush()
             await app.notes.reload()
@@ -208,7 +212,7 @@ struct NotesTabView: View {
                 } else {
                     if let recovery = app.notes.recoveryMessage {
                         Text(recovery)
-                            .foregroundStyle(Color.lwTextPrimary)
+                            .foregroundStyle(theme.textPrimary)
                     }
                     Text("Pull inwards from the right edge of a post to make a note at the line you are reading. Each note gathers its entries in reading order.")
                 }
@@ -218,13 +222,17 @@ struct NotesTabView: View {
                 Button("Try Again") {
                     Task { await app.notes.reload() }
                 }
-                .buttonStyle(.borderedProminent)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(theme.primary)
+                .buttonStyle(.plain)
             }
 
             Button("Import Note") {
                 showImporter = true
             }
-            .buttonStyle(.bordered)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(theme.primary)
+            .buttonStyle(.plain)
             .disabled(isImporting || app.notes.loadErrorMessage != nil)
         }
     }
@@ -232,12 +240,13 @@ struct NotesTabView: View {
 
 private struct NoteRow: View {
     let note: PostNote
+    let theme: ForumTheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(note.displayTitle)
                 .font(.lwSerif(.headline, weight: .semibold))
-                .foregroundStyle(Color.lwTextPrimary)
+                .foregroundStyle(theme.textPrimary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
 
@@ -250,7 +259,7 @@ private struct NoteRow: View {
                 Text(note.updatedAt, style: .relative)
             }
             .font(.caption)
-            .foregroundStyle(Color.lwTextSecondary)
+            .foregroundStyle(theme.textSecondary)
             .lineLimit(1)
         }
         .padding(.vertical, 4)
@@ -307,21 +316,19 @@ struct NoteDetailView: View {
                 NavigationLink {
                     PostDetailView(postID: postID, initialPost: nil)
                 } label: {
-                    Label("Open original post", systemImage: "doc.text")
+                    openPostLabel
                 }
             } else if browserSourceURL != nil {
                 Button {
                     showBrowser = true
                 } label: {
-                    Label("Open original post", systemImage: "doc.text")
+                    openPostLabel
                 }
             }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
-        .tint(theme.primary)
+        .buttonStyle(.plain)
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.paper)
         .overlay(alignment: .bottom) {
@@ -331,11 +338,20 @@ struct NoteDetailView: View {
         }
     }
 
+    private var openPostLabel: some View {
+        Label("Open original post", systemImage: "doc.text")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(theme.primary)
+            .frame(minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+
     var body: some View {
         Group {
             if !app.notes.isLoaded {
                 ProgressView("Opening note")
-                    .font(AppTypography.ui(.subheadline))
+                    .font(.subheadline)
                     .foregroundStyle(theme.textSecondary)
             } else if note != nil {
                 VStack(spacing: 0) {

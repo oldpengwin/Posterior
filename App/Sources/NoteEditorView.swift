@@ -125,6 +125,13 @@ struct NoteComposerView: View {
                                 tint: .lwError
                             )
                         }
+                        if let notice = transcriber.noticeMessage {
+                            NoteBanner(
+                                message: notice,
+                                systemImage: "waveform",
+                                tint: theme.textSecondary
+                            )
+                        }
                         if showsNewEntry, capturedAnchor != nil {
                             newEntryButton
                         }
@@ -225,63 +232,86 @@ struct NoteComposerView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Text("Notes")
                 .font(.lwSerif(.headline, weight: .semibold))
                 .foregroundStyle(theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            if transcriber.phase == .idle, !isRequestingTranscription {
-                Button {
-                    startTranscription()
-                } label: {
-                    Image(systemName: "mic.fill")
+            HStack(spacing: 0) {
+                if transcriber.phase == .idle, !isRequestingTranscription {
+                    Button {
+                        startTranscription()
+                    } label: {
+                        Image(systemName: "mic.fill")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.primary)
+                    .disabled(!canTranscribe)
+                    .opacity(canTranscribe ? 1 : 0.35)
+                    .accessibilityLabel("Transcribe a note")
                 }
-                .foregroundStyle(theme.primary)
-                .disabled(!canTranscribe)
-                .accessibilityLabel("Transcribe a note")
+
+                if showsNewEntry, capturedAnchor != nil {
+                    Button {
+                        addNewEntry()
+                    } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.primary)
+                    .disabled(!noteActionsEnabled || note == nil)
+                    .opacity(noteActionsEnabled && note != nil ? 1 : 0.35)
+                    .accessibilityLabel("New note here")
+                    .accessibilityHint("Adds a new timestamped entry at the place you pulled the notes drawer from.")
+                }
+
+                if onClose != nil {
+                    Button(role: .destructive) {
+                        activeDeletionAlert = .entireNote
+                    } label: {
+                        Image(systemName: "trash")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.lwError)
+                    .disabled(!noteActionsEnabled)
+                    .opacity(noteActionsEnabled ? 1 : 0.35)
+                    .accessibilityLabel("Delete entire note")
+
+                    Button {
+                        close()
+                    } label: {
+                        Text("Done")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.primary)
+                    .accessibilityLabel("Save and close notes")
+                }
             }
-
-            if showsNewEntry, capturedAnchor != nil {
-                Button {
-                    addNewEntry()
-                } label: {
-                    Image(systemName: "plus.circle")
-                }
-                .font(.title3)
-                .foregroundStyle(theme.primary)
-                .disabled(transcriber.isActive || isRequestingTranscription || note == nil)
-                .accessibilityLabel("New note here")
-                .accessibilityHint("Adds a new timestamped entry at the place you pulled the notes drawer from.")
-            }
-
-            if onClose != nil {
-                Button(role: .destructive) {
-                    activeDeletionAlert = .entireNote
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .foregroundStyle(Color.lwError)
-                .disabled(transcriber.isActive || isRequestingTranscription)
-                .accessibilityLabel("Delete entire note")
-
-                Button("Done") {
-                    close()
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(theme.primary)
-                .accessibilityLabel("Save and close notes")
-            }
+            .layoutPriority(1)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 46)
+        .padding(.vertical, 2)
+        .frame(minHeight: 48)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.hairline)
                 .frame(height: 0.5)
         }
+    }
+
+    private var noteActionsEnabled: Bool {
+        !transcriber.isActive && !isRequestingTranscription
     }
 
     private var titleBlock: some View {
@@ -291,7 +321,7 @@ struct NoteComposerView: View {
                     close()
                 } label: {
                     Label("Back to post", systemImage: "chevron.left")
-                        .font(.footnote.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(theme.primary)
                 }
                 .buttonStyle(.plain)
@@ -319,10 +349,14 @@ struct NoteComposerView: View {
             addNewEntry()
         } label: {
             Label("New note here", systemImage: "plus.circle")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(theme.primary)
+                .frame(minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .disabled(transcriber.isActive || isRequestingTranscription || note == nil)
+        .buttonStyle(.plain)
+        .disabled(!noteActionsEnabled || note == nil)
+        .opacity(noteActionsEnabled && note != nil ? 1 : 0.35)
         .accessibilityHint("Adds a new timestamped entry at the place you pulled the notes drawer from.")
     }
 
@@ -334,6 +368,7 @@ struct NoteComposerView: View {
                     if isPreparingSpeech {
                         ProgressView()
                             .controlSize(.small)
+                            .tint(theme.primary)
                     } else {
                         Circle()
                             .fill(transcriber.phase == .recording ? Color.red : Color.orange)
@@ -363,45 +398,61 @@ struct NoteComposerView: View {
                 }
 
                 if isPreparingSpeech {
-                    Button("Cancel") {
+                    Button {
                         cancelTranscriptionStart()
+                    } label: {
+                        Text("Cancel")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.primary)
+                            .frame(minHeight: 36, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.plain)
                 } else {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 18) {
                         if transcriber.phase == .recording {
                             Button {
                                 transcriber.pause()
                             } label: {
                                 Label("Pause", systemImage: "pause.fill")
                             }
+                            .foregroundStyle(theme.primary)
                         } else {
                             Button {
                                 transcriber.resume()
                             } label: {
                                 Label("Resume", systemImage: "play.fill")
                             }
+                            .foregroundStyle(theme.primary)
                         }
                         Button {
                             commitTranscript()
                         } label: {
                             Label("End", systemImage: "stop.fill")
                         }
+                        .foregroundStyle(theme.primary)
                         Button(role: .destructive) {
                             discardTranscript()
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
+                        .foregroundStyle(Color.lwError)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .font(.subheadline.weight(.medium))
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(12)
-            .background(recordingPanelFill, in: RoundedRectangle(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(theme.hairline, lineWidth: 0.75)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(height: 0.5)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(height: 0.5)
             }
         }
     }
@@ -414,12 +465,6 @@ struct NoteComposerView: View {
         if isPreparingSpeech { return "Preparing microphone" }
         if transcriber.phase == .paused { return "Paused" }
         return "Recording"
-    }
-
-    private var recordingPanelFill: Color {
-        transcriber.phase == .recording
-            ? Color.red.opacity(0.07)
-            : theme.highlight
     }
 
     private var entryStrip: some View {
@@ -475,7 +520,7 @@ struct NoteComposerView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(transcriber.isActive || isRequestingTranscription)
+            .disabled(!noteActionsEnabled)
             .accessibilityLabel("Entry \(index + 1), \(entry.createdAt.formatted(date: .abbreviated, time: .shortened))")
             .accessibilityAddTraits(isSelected ? .isSelected : AccessibilityTraits())
 
@@ -489,30 +534,18 @@ struct NoteComposerView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.lwError)
-            .disabled(transcriber.isActive || isRequestingTranscription)
+            .disabled(!noteActionsEnabled)
             .accessibilityLabel("Delete entry \(index + 1)")
             .accessibilityHint("Deletes only this entry.")
         }
         .frame(width: 180, alignment: .leading)
-        .background(entryChipFill(isSelected: isSelected), in: RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(
-                    isSelected ? theme.primary.opacity(0.65) : theme.hairline,
-                    lineWidth: isSelected ? 1.2 : 0.7
-                )
+        .opacity(noteActionsEnabled ? 1 : 0.45)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(isSelected ? theme.primary : theme.hairline)
+                .frame(height: isSelected ? 2 : 0.5)
         }
         .accessibilityElement(children: .contain)
-    }
-
-    private func entryChipFill(isSelected: Bool) -> Color {
-        isSelected
-            ? Color.forumDynamic(light: 0xFBF1CB, dark: 0x3C3420)
-            : theme.page
-    }
-
-    private var selectedEntryFill: Color {
-        theme.page
     }
 
     private func editor(_ entry: PostNoteEntry) -> some View {
@@ -539,30 +572,24 @@ struct NoteComposerView: View {
             .font(.caption2)
             .foregroundStyle(theme.textSecondary)
 
-            ZStack(alignment: .topLeading) {
-                if textBinding.wrappedValue.isEmpty {
-                    Text("Write your note here…")
-                        .font(AppTypography.ui(.body))
-                        .foregroundStyle(theme.textSecondary.opacity(0.72))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 8)
-                        .allowsHitTesting(false)
+            TextEditor(text: textBinding)
+                .font(noteBodyFont)
+                .foregroundStyle(theme.textPrimary)
+                .scrollContentBackground(.hidden)
+                .background(Color.clear)
+                .frame(minHeight: 170, idealHeight: 220)
+                .focused($editorFocused)
+                .accessibilityLabel("Main note text")
+                .overlay(alignment: .topLeading) {
+                    if textBinding.wrappedValue.isEmpty {
+                        Text("Write your note here…")
+                            .font(noteBodyFont)
+                            .foregroundStyle(theme.textSecondary.opacity(0.72))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
                 }
-                TextEditor(text: textBinding)
-                    .font(AppTypography.ui(.body))
-                    .foregroundStyle(theme.textPrimary)
-                    .scrollContentBackground(.hidden)
-                    .background(Color.clear)
-                    .frame(minHeight: 170, idealHeight: 220)
-                    .focused($editorFocused)
-                    .accessibilityLabel("Main note text")
-            }
-            .padding(6)
-            .background(selectedEntryFill, in: RoundedRectangle(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(theme.hairline, lineWidth: 0.8)
-            }
 
             if !entry.anchor.snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("“\(entry.anchor.snippet)”")
@@ -575,14 +602,22 @@ struct NoteComposerView: View {
                 activeDeletionAlert = .entry(entry)
             } label: {
                 Label("Delete this note", systemImage: "trash")
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.lwError)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .tint(Color.lwError)
-            .disabled(transcriber.isActive || isRequestingTranscription)
+            .buttonStyle(.plain)
+            .disabled(!noteActionsEnabled)
+            .opacity(noteActionsEnabled ? 1 : 0.35)
             .accessibilityHint("Deletes only this entry. Other entries in the note are kept.")
         }
+    }
+
+    /// Notes are writing surfaces, so they use the same reading face as the
+    /// article and narration: New York, or OpenDyslexic through AppTypography.
+    private var noteBodyFont: Font {
+        AppTypography.reading(size: AppTypography.size(for: .body))
     }
 
     private var textBinding: Binding<String> {
@@ -604,12 +639,15 @@ struct NoteComposerView: View {
         if isPreparingSpeech {
             ProgressView()
                 .controlSize(.small)
+                .tint(theme.primary)
                 .accessibilityLabel("Preparing microphone")
             Button(role: .destructive) {
                 cancelTranscriptionStart()
             } label: {
                 Image(systemName: "trash")
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.lwError)
             .accessibilityLabel("Cancel transcription")
         } else if transcriber.phase == .idle {
             Button {
@@ -617,11 +655,15 @@ struct NoteComposerView: View {
             } label: {
                 Label("Transcribe", systemImage: "mic.fill")
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(theme.primary)
             .disabled(!canTranscribe)
+            .opacity(canTranscribe ? 1 : 0.35)
             .accessibilityLabel("Transcribe a note")
         } else {
             Text(clockText(transcriber.elapsed))
                 .font(.footnote.monospacedDigit())
+                .foregroundStyle(theme.textSecondary)
                 .accessibilityLabel("Transcription time \(clockText(transcriber.elapsed))")
 
             if transcriber.phase == .recording {
@@ -630,6 +672,8 @@ struct NoteComposerView: View {
                 } label: {
                     Image(systemName: "pause.fill")
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.primary)
                 .accessibilityLabel("Pause transcription")
             } else {
                 Button {
@@ -637,6 +681,8 @@ struct NoteComposerView: View {
                 } label: {
                     Image(systemName: "play.fill")
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.primary)
                 .accessibilityLabel("Resume transcription")
             }
 
@@ -645,6 +691,8 @@ struct NoteComposerView: View {
             } label: {
                 Image(systemName: "stop.fill")
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(theme.primary)
             .accessibilityLabel("End transcription and add it to this note")
 
             Button(role: .destructive) {
@@ -652,6 +700,8 @@ struct NoteComposerView: View {
             } label: {
                 Image(systemName: "trash")
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.lwError)
             .accessibilityLabel("Delete this recording")
         }
 
@@ -689,7 +739,10 @@ struct NoteComposerView: View {
     private func commitTranscript() {
         guard transcriber.phase == .recording || transcriber.phase == .paused else { return }
         let raw = transcriber.end()
-        guard !raw.isEmpty else { return }
+        guard !raw.isEmpty else {
+            localError = "No speech was transcribed. Check that your microphone is working, then try again."
+            return
+        }
         guard let entryID = selectedEntry?.id ?? entries.first?.id else {
             localError = "There isn’t an open entry to receive this transcript."
             return
@@ -834,17 +887,13 @@ struct NoteBanner: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .font(.footnote.weight(.semibold))
+                    .foregroundStyle(tint)
                     .buttonStyle(.plain)
             }
         }
         .foregroundStyle(tint)
-        .padding(10)
+        .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9)
-                .stroke(tint.opacity(0.20), lineWidth: 0.75)
-        }
     }
 }
 

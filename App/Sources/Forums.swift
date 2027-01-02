@@ -127,7 +127,4 @@ struct ForumTheme: Sendable {
         }
     }
 
-    var usesCardGrid: Bool {
-        forum == .eaForum
-    }
 }

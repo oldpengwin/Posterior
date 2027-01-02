@@ -9,7 +9,7 @@ struct PostRow: View {
             scoreRail
             VStack(alignment: .leading, spacing: 6) {
                 Text(post.title)
-                    .font(theme.serifHeadings ? .lwDisplay(.title3, bold: true) : .system(.title3, weight: .bold))
+                    .font(.lwDisplay(.title3, bold: true))
                     .foregroundStyle(theme.textPrimary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -27,6 +27,8 @@ struct PostRow: View {
                     Image(systemName: "bubble.right")
                         .imageScale(.small)
                     Text(commentText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .font(.caption)
                 .foregroundStyle(theme.textSecondary)
@@ -56,6 +58,7 @@ struct PostRow: View {
             Text("pts")
                 .font(.caption2)
                 .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
         }
         .frame(width: 46)
     }
@@ -68,7 +71,8 @@ struct PostRow: View {
             + Text(post.readTimeText))
             .font(.footnote)
             .foregroundStyle(theme.textSecondary)
-            .lineLimit(2)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 
     private var commentText: String {

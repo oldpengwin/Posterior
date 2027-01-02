@@ -342,7 +342,7 @@ struct NarrationView: View {
         .padding(.horizontal, 24)
         .padding(.top, 8)
         .padding(.bottom, 8)
-        .background(.bar)
+        .background(theme.page)
         .overlay(alignment: .top) {
             Rectangle().fill(theme.hairline).frame(height: 0.5)
         }
@@ -649,7 +649,7 @@ private struct NarrationScrubPreviewCard: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(theme.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(theme.hairline, lineWidth: 0.5)
@@ -850,7 +850,13 @@ private struct NarrationFollowView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                // Eager rather than lazy: `scrollTo` can fail to resolve an id
+                // that has not been laid out yet. A chapter heading far below
+                // the viewport used to be unrealised when the snap fired, so
+                // the jump was silently dropped and the edge-triggered state
+                // machine never retried for that chapter. The narration script
+                // is a single article, so laying out all paragraphs is bounded.
+                VStack(alignment: .leading, spacing: 18) {
                     if let script {
                         ForEach(script.paragraphs) { paragraph in
                             if let chapter = headings[paragraph.id] {
@@ -891,7 +897,14 @@ private struct NarrationFollowView: View {
             .onAppear {
                 snap.prime(chapterID: currentChapterID)
                 if let currentParagraphID {
-                    proxy.scrollTo(currentParagraphID, anchor: .center)
+                    // Appearing at a chapter heading is a chapter start; show
+                    // it at the top. Appearing mid-chapter still follows the
+                    // current paragraph without yanking to the section start.
+                    if let chapter = headings[currentParagraphID] {
+                        proxy.scrollTo(chapter.headingParagraphIndex, anchor: .top)
+                    } else {
+                        proxy.scrollTo(currentParagraphID, anchor: .center)
+                    }
                 }
             }
             .onChange(of: currentChapterID) { _, newValue in
@@ -905,19 +918,33 @@ private struct NarrationFollowView: View {
             }
             .onChange(of: currentParagraphID) { _, newValue in
                 guard let newValue else { return }
-                // Entering a chapter fetches up at its heading even if the
-                // chapter notification and the paragraph notification arrive in
-                // either order. The heading paragraph is still the chapter
-                // boundary; nothing is inferred from plain text.
-                if let chapter = headings[newValue], chapter.id != snap.chapterID {
+                // A heading paragraph is a chapter start. Snapping here as
+                // well as on the chapter notification keeps the fetch-up
+                // reliable whichever value lands first, and still snaps when
+                // the chapter is unchanged (for example after seeking back to
+                // a heading inside the same chapter).
+                if let chapter = headings[newValue] {
                     snap.update(chapterID: chapter.id, now: now)
                     scroll(proxy, to: chapter.headingParagraphIndex, anchor: .top)
                     return
                 }
-                // Hold the chapter start briefly so it can be read before line
-                // tracking resumes.
-                guard snap.allowsFollow(at: now) else { return }
-                scroll(proxy, to: newValue, anchor: .center)
+                switch snap.followAction(at: now) {
+                case .snap:
+                    // The entry hold is over. Re-assert the chapter start once
+                    // before smooth paragraph tracking resumes. This recovers
+                    // the heading after a manual scroll or a missed initial
+                    // jump, instead of letting smooth tracking replace it.
+                    guard let chapterID = snap.chapterID,
+                          let chapter = chapters.first(where: { $0.id == chapterID }) else {
+                        scroll(proxy, to: newValue, anchor: .center)
+                        return
+                    }
+                    scroll(proxy, to: chapter.headingParagraphIndex, anchor: .top)
+                case .hold:
+                    return
+                case .follow:
+                    scroll(proxy, to: newValue, anchor: .center)
+                }
             }
         }
     }

@@ -25,6 +25,8 @@ final class ReaderNoteContractTests: XCTestCase {
         XCTAssertTrue(script.contains("window.posteriorApplyNotes = function"))
         XCTAssertTrue(script.contains("window.posteriorRefreshNoteMarks = function"))
         XCTAssertTrue(script.contains("window.posteriorFocusLines = function"))
+        XCTAssertTrue(script.contains("window.posteriorChapters = function"))
+        XCTAssertTrue(script.contains("window.posteriorScrollToChapter = function"))
         XCTAssertTrue(script.contains("messageHandlers.posteriorNotes.postMessage"))
         XCTAssertTrue(script.contains("data-posterior-note-layer"))
         XCTAssertFalse(script.contains("posterior://"))

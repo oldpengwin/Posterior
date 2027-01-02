@@ -22,25 +22,31 @@ struct RootView: View {
             }
     }
 
-    @ViewBuilder
     private var tabsWithAccessory: some View {
-        if #available(iOS 26.1, *) {
-            tabs.tabViewBottomAccessory(
-                isEnabled: app.narration.isActive && !app.isPostDetailVisible
-            ) {
+        // The five tabs are always the bottom-most fixed navigation. The
+        // narration player is an inset *above* them, never the iOS 26
+        // `tabViewBottomAccessory` which can replace/minimise the tab bar while
+        // audio is running. On a post the post owns this slot (see PostDetail).
+        tabs.safeAreaInset(edge: .bottom, spacing: 0) {
+            if app.narration.isActive && !app.isPostDetailVisible {
                 NarrationMiniPlayer { showNarration = true }
-            }
-        } else {
-            tabs.safeAreaInset(edge: .bottom, spacing: 0) {
-                if app.narration.isActive && !app.isPostDetailVisible {
-                    NarrationMiniPlayer { showNarration = true }
-                        .background(.bar)
-                }
+                    .background(Color.lwPage)
             }
         }
     }
 
+    @ViewBuilder
     private var tabs: some View {
+        if #available(iOS 26.0, *) {
+            // The five tabs may never minimise/hide while reading or while
+            // narration/noise plays; only the reading chrome collapses.
+            tabContent.tabBarMinimizeBehavior(.never)
+        } else {
+            tabContent
+        }
+    }
+
+    private var tabContent: some View {
         TabView(selection: $selection) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack {

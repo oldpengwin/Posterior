@@ -31,33 +31,29 @@ struct FocusLineOverlay: View {
 
                 VStack {
                     Spacer()
-                    HStack(spacing: 8) {
-                        Spacer()
-                        Text("Focus line")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(.horizontal, 10)
-                            .frame(height: 36)
-                            .background(.black.opacity(0.55), in: Capsule())
+                    HStack(spacing: 4) {
+                        // Leading controls keep the trailing scrollbar and
+                        // its chapter scrubbing free of overlap.
                         Button {
                             onStep(-1)
                         } label: {
                             Image(systemName: "chevron.up")
                                 .frame(width: 44, height: 44)
                         }
-                        .accessibilityLabel("Focus line up")
+                        .accessibilityLabel("Move focus line up")
                         Button {
                             onStep(1)
                         } label: {
                             Image(systemName: "chevron.down")
                                 .frame(width: 44, height: 44)
                         }
-                        .accessibilityLabel("Focus line down")
+                        .accessibilityLabel("Move focus line down")
+                        Spacer()
                     }
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white)
                     .buttonStyle(.plain)
-                    .padding(.trailing, 12)
+                    .padding(.leading, 8)
                     .padding(.bottom, 12)
                 }
             }

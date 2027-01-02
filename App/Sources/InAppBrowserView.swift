@@ -50,7 +50,11 @@ struct InAppBrowserView: View {
                     ProgressView()
                         .controlSize(.small)
                         .padding(8)
-                        .background(.regularMaterial, in: Circle())
+                        .background(Color.lwPage, in: Circle())
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.lwTextSecondary.opacity(0.25), lineWidth: 0.5)
+                        }
                         .padding(.top, 8)
                         .accessibilityLabel("Loading website")
                 }
