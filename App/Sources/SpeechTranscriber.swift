@@ -725,7 +725,7 @@ final class SpeechTranscriber: NSObject {
     }
 
     private static func permissionOutcome(
-        _ status: SFSpeechRecognizer.AuthorizationStatus
+        _ status: SFSpeechRecognizerAuthorizationStatus
     ) -> SpeechPermissionOutcome {
         switch status {
         case .authorized:
