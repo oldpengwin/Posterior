@@ -14,18 +14,11 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(firstPost.waitForExistence(timeout: 60), "LessWrong feed did not load")
         capture("01-home-lesswrong")
 
-        let eaForum = app.segmentedControls.buttons["EA Forum"]
-        XCTAssertTrue(eaForum.waitForExistence(timeout: 10), "source picker missing")
-        eaForum.tap()
-        waitForFeed(eaForum, app: app)
+        selectForum("EA Forum", id: "eaForum", app: app)
         capture("02-home-ea")
-        let alignment = app.segmentedControls.buttons["Alignment"]
-        alignment.tap()
-        waitForFeed(alignment, app: app)
+        selectForum("Alignment Forum", id: "alignmentForum", app: app)
         capture("03-home-alignment")
-        let lessWrong = app.segmentedControls.buttons["LessWrong"]
-        lessWrong.tap()
-        waitForFeed(lessWrong, app: app)
+        selectForum("LessWrong", id: "lessWrong", app: app)
 
         let post = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
         XCTAssertTrue(post.waitForExistence(timeout: 30), "LessWrong feed did not return")
@@ -51,6 +44,7 @@ final class ScreenshotTests: XCTestCase {
         capture("04-article")
         listen.tap()
         XCTAssertTrue(app.navigationBars["Now Playing"].waitForExistence(timeout: 20), "narration did not open")
+        XCTAssertTrue(app.buttons["Pause narration"].waitForExistence(timeout: 120), "narration did not start")
         capture("05-now-playing")
         app.buttons["Done"].tap()
 
@@ -73,13 +67,29 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
-    private func waitForFeed(_ button: XCUIElement, app: XCUIApplication) {
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "forum tab missing")
+    private func selectForum(_ title: String, id: String, app: XCUIApplication) {
+        let menu = app.buttons["forumMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "forum menu missing")
+        menu.tap()
+        let option = app.buttons["forum-option-\(id)"]
+        if option.waitForExistence(timeout: 8) {
+            option.tap()
+        } else {
+            let fallback = app.buttons[title].firstMatch
+            XCTAssertTrue(fallback.waitForExistence(timeout: 8), "\(title) option missing")
+            fallback.tap()
+        }
+        waitForFeed(title: title, app: app)
+    }
+
+    @MainActor
+    private func waitForFeed(title: String, app: XCUIApplication) {
+        let menu = app.buttons["forumMenu"]
         let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
         let deadline = Date().addingTimeInterval(90)
         var lastRetry = Date.distantPast
         while Date() < deadline {
-            if button.isSelected && rows.exists { break }
+            if menu.label == "Forum: \(title)", rows.exists { break }
             let retry = app.buttons["Try Again"]
             if retry.exists, Date().timeIntervalSince(lastRetry) > 10 {
                 retry.tap()
@@ -87,8 +97,8 @@ final class ScreenshotTests: XCTestCase {
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
-        XCTAssertTrue(button.isSelected, "\(button.label) tab did not select")
-        XCTAssertTrue(rows.exists, "\(button.label) feed did not load")
+        XCTAssertEqual(menu.label, "Forum: \(title)", "\(title) did not select")
+        XCTAssertTrue(rows.exists, "\(title) feed did not load")
         RunLoop.current.run(until: Date().addingTimeInterval(2))
     }
 

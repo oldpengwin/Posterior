@@ -248,6 +248,39 @@ actor ForumAPI {
         return payload.comments.results
     }
 
+    func votePost(
+        id: String,
+        direction: VoteDirection,
+        currentVote: String?
+    ) async throws -> PostVoteState {
+        struct Variables: Encodable {
+            let documentId: String
+            let voteType: String
+        }
+        struct Document: Decodable {
+            let baseScore: Double?
+            let currentUserVote: String?
+        }
+        struct Result: Decodable {
+            let document: Document
+        }
+        struct Payload: Decodable {
+            let performVotePost: Result
+        }
+
+        let voteType = PostVoteState.voteType(for: direction, currentVote: currentVote)
+        let payload: Payload = try await execute(
+            query: ForumAPI.votePostQuery,
+            variables: Variables(documentId: id, voteType: voteType),
+            attachToken: true,
+            requiresAuthentication: true
+        )
+        return PostVoteState(
+            score: payload.performVotePost.document.baseScore ?? 0,
+            currentUserVote: payload.performVotePost.document.currentUserVote
+        )
+    }
+
     func userProfile(slug: String) async throws -> LWUser {
         struct Variables: Encodable {
             let slug: String
@@ -776,6 +809,18 @@ actor ForumAPI {
     }
     """
 
+    private static let votePostQuery = """
+    mutation VotePost($documentId: String!, $voteType: String!) {
+      performVotePost(documentId: $documentId, voteType: $voteType) {
+        document {
+          _id
+          baseScore
+          currentUserVote
+        }
+      }
+    }
+    """
+
     private static let commentsQuery = """
     query Comments($postId: String!, $limit: Int!) {
       comments(input: {
@@ -786,6 +831,8 @@ actor ForumAPI {
       }, limit: $limit) {
         results {
           _id
+          parentCommentId
+          topLevelCommentId
           contents {
             html
           }
@@ -796,6 +843,7 @@ actor ForumAPI {
             slug
           }
           baseScore
+          currentUserVote
           postedAt
         }
       }

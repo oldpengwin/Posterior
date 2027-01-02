@@ -7,6 +7,7 @@ struct ReaderWebView: UIViewRepresentable {
     let readAccessURL: URL
     let requestID: UUID
     let backgroundColor: Color
+    let readerFontSize: Double
     let onOpenURL: (URL) -> Void
     let onLoadFinished: () -> Void
     let onLoadFailed: () -> Void
@@ -31,6 +32,7 @@ struct ReaderWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        context.coordinator.readerFontSize = readerFontSize
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
@@ -56,9 +58,13 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.onOpenURL = onOpenURL
         context.coordinator.onLoadFinished = onLoadFinished
         context.coordinator.onLoadFailed = onLoadFailed
+        context.coordinator.readerFontSize = readerFontSize
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
         if context.coordinator.requestID != requestID {
             context.coordinator.load(pageURL, requestID: requestID, in: webView, readAccessURL: readAccessURL)
+        }
+        if context.coordinator.didLoad {
+            context.coordinator.applyReaderFontSize(to: webView)
         }
     }
 
@@ -68,7 +74,10 @@ struct ReaderWebView: UIViewRepresentable {
         var onLoadFinished: () -> Void
         var onLoadFailed: () -> Void
         var requestID: UUID?
+        var readerFontSize: Double = 19
         private var loadedPageURL: URL?
+        var didLoad = false
+        private var lastAppliedScale: Double?
 
         init(
             onOpenURL: @escaping (URL) -> Void,
@@ -80,9 +89,19 @@ struct ReaderWebView: UIViewRepresentable {
             self.onLoadFailed = onLoadFailed
         }
 
+        func applyReaderFontSize(to webView: WKWebView) {
+            let scale = ReaderTemplate.readerScale(for: readerFontSize)
+            guard lastAppliedScale != scale else { return }
+            let script = "document.documentElement.style.setProperty('--reader-scale', '\(scale)')"
+            webView.evaluateJavaScript(script, completionHandler: nil)
+            lastAppliedScale = scale
+        }
+
         func load(_ pageURL: URL, requestID: UUID, in webView: WKWebView, readAccessURL: URL) {
             self.requestID = requestID
             self.loadedPageURL = pageURL
+            didLoad = false
+            lastAppliedScale = nil
             #if DEBUG
             OpenLog.stage("web.load exists=\(FileManager.default.fileExists(atPath: pageURL.path))")
             #endif
@@ -133,6 +152,8 @@ struct ReaderWebView: UIViewRepresentable {
             #if DEBUG
             OpenLog.stage("web.didFinish")
             #endif
+            didLoad = true
+            applyReaderFontSize(to: webView)
             onLoadFinished()
         }
 

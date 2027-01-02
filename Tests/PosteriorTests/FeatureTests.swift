@@ -1,0 +1,85 @@
+import XCTest
+import PosteriorCore
+@testable import Posterior
+
+final class VotingTests: XCTestCase {
+    func testClickingTheActiveDirectionRetractsTheVote() {
+        let state = PostVoteState(score: 12, currentUserVote: "smallUpvote")
+        XCTAssertEqual(state.direction, .up)
+        XCTAssertEqual(PostVoteState.voteType(for: .up, currentVote: state.currentUserVote), "neutral")
+        XCTAssertEqual(PostVoteState.voteType(for: .down, currentVote: state.currentUserVote), "smallDownvote")
+        XCTAssertEqual(state.scoreText, "12")
+    }
+
+    func testBigVotesCountAsTheSameDirection() {
+        let state = PostVoteState(score: 3.5, currentUserVote: "bigDownvote")
+        XCTAssertEqual(state.direction, .down)
+        XCTAssertEqual(PostVoteState.voteType(for: .down, currentVote: state.currentUserVote), "neutral")
+        XCTAssertEqual(state.scoreText, "3.5")
+    }
+}
+
+final class NarrationTimelineTests: XCTestCase {
+    func testSentencesCoverTheAudioDuration() {
+        let script = NarrationScript.segment("One two. Three four.\n\nFive six.")
+        let timeline = NarrationTimeline.build(script: script, duration: 30)
+        XCTAssertEqual(timeline.sentences.count, 3)
+        XCTAssertEqual(timeline.sentences.first?.start ?? 99, 0, accuracy: 0.001)
+        XCTAssertEqual(timeline.sentences.last?.end ?? 0, 30, accuracy: 0.001)
+        for pair in zip(timeline.sentences, timeline.sentences.dropFirst()) {
+            XCTAssertEqual(pair.0.end, pair.1.start, accuracy: 0.001)
+        }
+        XCTAssertEqual(timeline.sentence(at: 0)?.id, 0)
+        XCTAssertEqual(timeline.sentence(at: 29.9)?.id, 2)
+    }
+
+    func testWordLookupStaysInsideTheSentence() {
+        let script = NarrationScript.segment("The quick brown fox.")
+        let timeline = NarrationTimeline.build(script: script, duration: 10)
+        guard let sentence = timeline.sentences.first else {
+            return XCTFail("expected a timed sentence")
+        }
+        let word = timeline.word(at: sentence.start + 0.01, in: sentence)
+        XCTAssertEqual(word?.text, "The")
+        XCTAssertNotNil(word?.range)
+        XCTAssertFalse(sentence.words.isEmpty)
+    }
+
+    func testEmptyTimelineDoesNotInventSentences() {
+        let timeline = NarrationTimeline.build(script: NarrationScript(paragraphs: []), duration: 10)
+        XCTAssertTrue(timeline.isEmpty)
+        XCTAssertNil(timeline.sentence(at: 1))
+    }
+}
+
+final class CommentTreeTests: XCTestCase {
+    func testCommentsKeepNestedBranches() throws {
+        let json = """
+        [
+          {"_id":"child","parentCommentId":"root","topLevelCommentId":"root",
+           "contents":{"html":"<p>child</p>"},"baseScore":2},
+          {"_id":"root","contents":{"html":"<p>root</p>"},"baseScore":5}
+        ]
+        """
+        let comments = try JSONDecoder().decode([LWComment].self, from: Data(json.utf8))
+        let html = try HTMLProcessor.commentsBody(comments: comments)
+        XCTAssertTrue(html.contains("comment-children"))
+        XCTAssertTrue(html.contains("data-depth=\"0\""))
+        XCTAssertTrue(html.contains("data-depth=\"1\""))
+        XCTAssertTrue(html.contains("<p>root</p>"))
+        XCTAssertTrue(html.contains("<p>child</p>"))
+    }
+
+    func testCycleStillRendersBothComments() throws {
+        let json = """
+        [
+          {"_id":"a","parentCommentId":"b","contents":{"html":"<p>a</p>"}},
+          {"_id":"b","parentCommentId":"a","contents":{"html":"<p>b</p>"}}
+        ]
+        """
+        let comments = try JSONDecoder().decode([LWComment].self, from: Data(json.utf8))
+        let html = try HTMLProcessor.commentsBody(comments: comments)
+        XCTAssertTrue(html.contains("<p>a</p>"))
+        XCTAssertTrue(html.contains("<p>b</p>"))
+    }
+}

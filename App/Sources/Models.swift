@@ -230,16 +230,22 @@ struct LWPost: Codable, Hashable, Identifiable, Sendable {
 
 struct LWComment: Codable, Hashable, Identifiable, Sendable {
     let id: String
+    let parentCommentId: String?
+    let topLevelCommentId: String?
     let contents: LWRevision?
     let user: LWUser?
     let baseScore: Double?
+    let currentUserVote: String?
     let postedAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case id = "_id"
+        case parentCommentId
+        case topLevelCommentId
         case contents
         case user
         case baseScore
+        case currentUserVote
         case postedAt
     }
 

@@ -10,17 +10,6 @@ struct HomeView: View {
 
         ScrollView {
             VStack(spacing: 0) {
-                Picker("Feed order", selection: $feed.mode) {
-                    ForEach(FeedMode.allCases) { mode in
-                        Text(mode.title(for: forum)).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
-                .tint(theme.primary)
-
                 if let error = feed.errorMessage, !feed.posts.isEmpty {
                     staleBanner(error, theme: theme)
                 }
@@ -63,7 +52,24 @@ struct HomeView: View {
         }
         .background(theme.page.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            SourceSwitcherBar()
+            VStack(spacing: 0) {
+                SourceSwitcherBar()
+                Picker("Feed order", selection: $feed.mode) {
+                    ForEach(FeedMode.allCases) { mode in
+                        Text(mode.title(for: forum)).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .tint(theme.primary)
+                .background(theme.page)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(theme.hairline)
+                        .frame(height: 0.5)
+                }
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: feed.mode) {

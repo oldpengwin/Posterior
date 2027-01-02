@@ -59,6 +59,7 @@ struct CommentsView: View {
                         readAccessURL: app.storage.readerRoot,
                         requestID: pageRequestID,
                         backgroundColor: forum.theme.page,
+                        readerFontSize: app.settings.readerFontSize,
                         onOpenURL: { openURL($0) },
                         onLoadFinished: { pageIsReady = true },
                         onLoadFailed: { webViewFailed = true }
@@ -151,7 +152,10 @@ struct CommentsView: View {
                 kind: .post,
                 archiveID: nil
             )
-            let page = try await app.storage.materializePage(for: document)
+            let page = try await app.storage.materializePage(
+                for: document,
+                readerFontSize: app.settings.readerFontSize
+            )
             pageURL = page
             pageRequestID = UUID()
         } catch let error as APIError {

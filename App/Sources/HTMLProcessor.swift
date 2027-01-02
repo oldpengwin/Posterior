@@ -154,11 +154,30 @@ nonisolated enum HTMLProcessor {
     }
 
     static func commentsBody(comments: [LWComment], now: Date = Date()) throws -> String {
-        var sections: [String] = []
+        let ids = Set(comments.map(\.id))
+        var children: [String: [LWComment]] = [:]
+        var roots: [LWComment] = []
+
         for comment in comments {
+            if let parent = comment.parentCommentId, !parent.isEmpty, ids.contains(parent) {
+                children[parent, default: []].append(comment)
+            } else if let top = comment.topLevelCommentId,
+                      !top.isEmpty,
+                      top != comment.id,
+                      ids.contains(top) {
+                children[top, default: []].append(comment)
+            } else {
+                roots.append(comment)
+            }
+        }
+
+        var renderedIDs = Set<String>()
+        func render(_ comment: LWComment, depth: Int) throws -> String {
+            guard !renderedIDs.contains(comment.id) else { return "" }
+            renderedIDs.insert(comment.id)
+
             let raw = comment.contents?.html ?? ""
             let safe = try sanitize(raw)
-            guard !safe.isEmpty else { continue }
             let author = escapeHTML(comment.authorName)
             var metaParts: [String] = ["<span class=\"author\">\(author)</span>"]
             if let score = comment.baseScore {
@@ -167,14 +186,37 @@ nonisolated enum HTMLProcessor {
             if let postedAt = comment.postedAt {
                 metaParts.append("<span>\(escapeHTML(LWPost.ageText(for: postedAt, now: now)))</span>")
             }
-            sections.append("""
-            <section class="comment">
-              <div class="comment-meta">\(metaParts.joined(separator: "<span>·</span>"))</div>
-              <div class="comment-body">\(safe)</div>
-            </section>
-            """)
+
+            let childHTML = try (children[comment.id] ?? [])
+                .map { try render($0, depth: depth + 1) }
+                .joined(separator: "\n")
+            let nestedChildren = childHTML.isEmpty
+                ? ""
+                : "<div class=\"comment-children\">\(childHTML)</div>"
+            let body = safe.isEmpty ? "" : "<div class=\"comment-body\">\(safe)</div>"
+
+            return """
+            <details class="comment-thread" data-depth="\(depth)" open>
+              <summary class="comment-summary">
+                <span class="comment-disclosure" aria-hidden="true"></span>
+                <span class="comment-meta">\(metaParts.joined(separator: "<span>·</span>"))</span>
+              </summary>
+              \(body)
+              \(nestedChildren)
+            </details>
+            """
         }
-        return sections.joined(separator: "\n")
+
+        var sections = try roots.map { try render($0, depth: 0) }.joined(separator: "\n")
+        // A malformed response with a missing parent or a cycle must not drop
+        // otherwise reachable comments. Render any unvisited comments as roots.
+        for comment in comments where !renderedIDs.contains(comment.id) {
+            let fragment = try render(comment, depth: 0)
+            if !fragment.isEmpty {
+                sections += "\n\(fragment)"
+            }
+        }
+        return "<div class=\"comments-body\">\(sections)</div>"
     }
 
     static func escapeHTML(_ value: String) -> String {

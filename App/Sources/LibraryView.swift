@@ -19,7 +19,6 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var section: LibrarySection = .offline
-    @State private var renewTarget: OfflineArticle?
     @State private var isShowingImporter = false
     @State private var importAlert: LibraryImportAlert?
 
@@ -55,24 +54,6 @@ struct LibraryView: View {
                 if Task.isCancelled { break }
                 await app.library.pruneExpired()
             }
-        }
-        .confirmationDialog(
-            "Keep offline for…",
-            isPresented: Binding(
-                get: { renewTarget != nil },
-                set: { if !$0 { renewTarget = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: renewTarget
-        ) { article in
-            ForEach(RetentionPeriod.allCases) { period in
-                Button("\(period.days) Days") {
-                    Task { _ = await app.library.renew(id: article.id, retention: period) }
-                }
-            }
-            Button("Cancel", role: .cancel) { renewTarget = nil }
-        } message: { _ in
-            Text("Choose how long to keep this offline copy. The countdown starts again now.")
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -179,15 +160,6 @@ struct LibraryView: View {
                                 Task { _ = await app.library.remove(id: article.id) }
                             } label: {
                                 Label("Remove", systemImage: "trash")
-                            }
-
-                            if !article.isPermanent {
-                                Button {
-                                    renewTarget = article
-                                } label: {
-                                    Label("Keep Longer", systemImage: "calendar.badge.plus")
-                                }
-                                .tint(.lwMoss)
                             }
                         }
                     }

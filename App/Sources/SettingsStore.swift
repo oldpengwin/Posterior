@@ -37,6 +37,10 @@ final class SettingsStore {
         didSet { defaults.set(rsvpWPM, forKey: Keys.rsvpWPM) }
     }
 
+    var readerFontSize: Double {
+        didSet { defaults.set(readerFontSize, forKey: Keys.readerFontSize) }
+    }
+
     var speechVoiceIdentifier: String? {
         didSet {
             if let speechVoiceIdentifier {
@@ -77,6 +81,7 @@ final class SettingsStore {
         self.defaults = defaults
         self.appearance = Appearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         self.rsvpWPM = min(max(defaults.object(forKey: Keys.rsvpWPM) as? Int ?? 300, 150), 900)
+        self.readerFontSize = min(max(defaults.object(forKey: Keys.readerFontSize) as? Double ?? 19, 15), 26)
         self.speechVoiceIdentifier = defaults.string(forKey: Keys.speechVoiceIdentifier)
         self.speechSpeed = min(max(defaults.object(forKey: Keys.speechSpeed) as? Double ?? 1.0, 0.5), 2.0)
         self.speechPitch = min(max(defaults.object(forKey: Keys.speechPitch) as? Double ?? 1.0, 0.85), 1.15)
@@ -88,6 +93,7 @@ final class SettingsStore {
     private enum Keys {
         static let appearance = "settings.appearance"
         static let rsvpWPM = "settings.rsvpWPM"
+        static let readerFontSize = "settings.readerFontSize"
         static let speechVoiceIdentifier = "settings.speechVoiceIdentifier"
         static let speechSpeed = "settings.speechSpeed"
         static let speechPitch = "settings.speechPitch"

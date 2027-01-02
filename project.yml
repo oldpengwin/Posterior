@@ -82,6 +82,7 @@ targets:
     dependencies:
       - target: Posterior
       - package: ZIPFoundation
+      - package: PosteriorCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.oxfrost.posterior.tests

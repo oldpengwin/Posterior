@@ -16,6 +16,8 @@ struct PostDetailView: View {
     @State private var loadError: String?
     @State private var webViewFailed = false
     @State private var isSaving = false
+    @State private var isVoting = false
+    @State private var postVote: PostVoteState?
     @State private var showComments = false
     @State private var showNarration = false
     @State private var showRSVP = false
@@ -59,6 +61,7 @@ struct PostDetailView: View {
                         readAccessURL: app.storage.readerRoot,
                         requestID: pageRequestID,
                         backgroundColor: theme.page,
+                        readerFontSize: app.settings.readerFontSize,
                         onOpenURL: { openURL($0) },
                         onLoadFinished: { pageIsReady = true },
                         onLoadFailed: { webViewFailed = true }
@@ -83,8 +86,19 @@ struct PostDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.page.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if document != nil {
-                audioBar
+            VStack(spacing: 0) {
+                if document?.kind == .post, app.isSignedIn, let postVote {
+                    PostVoteBar(
+                        state: postVote,
+                        isVoting: isVoting,
+                        theme: theme
+                    ) { direction in
+                        Task { await vote(direction) }
+                    }
+                }
+                if document != nil {
+                    audioBar
+                }
             }
         }
         .navigationTitle(document?.title ?? "")
@@ -100,7 +114,7 @@ struct PostDetailView: View {
                         isSaved: isSaved,
                         isSaving: isSaving,
                         save: { retention in Task { await save(retention: retention) } },
-                        renew: { retention in Task { await renew(retention: retention) } }
+                        remove: { Task { await removeSaved() } }
                     )
                     if let shareURL = document.sourceURL.flatMap(URL.init(string:)) {
                         ShareLink(item: shareURL) {
@@ -243,6 +257,7 @@ struct PostDetailView: View {
         webViewFailed = false
         pageIsReady = false
         document = nil
+        postVote = nil
         pageURL = nil
 
         do {
@@ -257,10 +272,18 @@ struct PostDetailView: View {
                     for: saved,
                     forum: saved.kind == .epub ? app.selectedForum : nil
                 )
+                if let initialPost, initialPost.id == stored.id {
+                    postVote = PostVoteState(post: initialPost)
+                } else {
+                    postVote = PostVoteState(scoreText: stored.scoreText, currentUserVote: nil)
+                }
                 #if DEBUG
                 OpenLog.stage("load.saved.materialize.begin")
                 #endif
-                let page = try await app.storage.materializePage(for: stored)
+                let page = try await app.storage.materializePage(
+                    for: stored,
+                    readerFontSize: app.settings.readerFontSize
+                )
                 #if DEBUG
                 OpenLog.stage("load.saved.materialize.end")
                 #endif
@@ -290,6 +313,7 @@ struct PostDetailView: View {
                 post = try await app.api.post(id: postID)
                 rawHTML = post.contents?.html ?? ""
             }
+            postVote = PostVoteState(post: post)
             #if DEBUG
             OpenLog.stage("load.fetch.end html=\(rawHTML.count)")
             OpenLog.stage("load.sanitize.begin")
@@ -303,7 +327,10 @@ struct PostDetailView: View {
             OpenLog.stage("load.materialize.begin")
             #endif
             let readerDocument = ReaderDocument.post(post, content: content, forum: app.selectedForum)
-            let page = try await app.storage.materializePage(for: readerDocument)
+            let page = try await app.storage.materializePage(
+                for: readerDocument,
+                readerFontSize: app.settings.readerFontSize
+            )
             #if DEBUG
             OpenLog.stage("load.materialize.end")
             #endif
@@ -338,14 +365,7 @@ struct PostDetailView: View {
         defer { isSaving = false }
 
         let succeeded = await app.library.save(document: document, retention: retention)
-        if succeeded {
-            if let warning = app.library.saveWarning {
-                detailAlert = DetailAlert(
-                    title: "Saved for \(retention.days) days",
-                    message: warning
-                )
-            }
-        } else {
+        if !succeeded {
             detailAlert = DetailAlert(
                 title: "Couldn’t save offline",
                 message: app.library.errorMessage ?? "The offline copy could not be created."
@@ -353,22 +373,44 @@ struct PostDetailView: View {
         }
     }
 
-    private func renew(retention: RetentionPeriod) async {
+    private func removeSaved() async {
         isSaving = true
         defer { isSaving = false }
 
-        let succeeded = await app.library.renew(id: postID, retention: retention)
-        if succeeded {
-            if let warning = app.library.saveWarning {
-                detailAlert = DetailAlert(
-                    title: "Kept for \(retention.days) days",
-                    message: warning
-                )
-            }
-        } else {
+        let succeeded = await app.library.remove(id: postID)
+        if !succeeded {
             detailAlert = DetailAlert(
-                title: "Couldn’t keep the offline copy",
-                message: app.library.errorMessage ?? "The timer could not be extended."
+                title: "Couldn’t remove the offline copy",
+                message: app.library.errorMessage ?? "The saved copy could not be removed."
+            )
+        }
+    }
+
+    private func vote(_ direction: VoteDirection) async {
+        guard let current = postVote, let document, !isVoting else { return }
+        isVoting = true
+        defer { isVoting = false }
+
+        do {
+            postVote = try await app.api.votePost(
+                id: document.id,
+                direction: direction,
+                currentVote: current.currentUserVote
+            )
+        } catch APIError.unauthorized {
+            detailAlert = DetailAlert(
+                title: "Sign in to vote",
+                message: APIError.unauthorized.userMessage
+            )
+        } catch let error as APIError {
+            detailAlert = DetailAlert(
+                title: "Couldn’t vote",
+                message: error.userMessage
+            )
+        } catch {
+            detailAlert = DetailAlert(
+                title: "Couldn’t vote",
+                message: "The vote could not be saved."
             )
         }
     }
@@ -384,29 +426,30 @@ private struct BookmarkMenu: View {
     let isSaved: Bool
     let isSaving: Bool
     let save: (RetentionPeriod) -> Void
-    let renew: (RetentionPeriod) -> Void
+    let remove: () -> Void
 
     var body: some View {
-        Menu {
+        Group {
             if isSaved {
-                Menu("Keep Longer") {
+                Button {
+                    remove()
+                } label: {
+                    Image(systemName: "bookmark.fill")
+                }
+                .accessibilityLabel("Remove offline copy")
+            } else {
+                Menu {
                     ForEach(RetentionPeriod.allCases) { period in
-                        Button("\(period.days) Days") {
-                            renew(period)
+                        Button("Save for \(period.days) Days") {
+                            save(period)
                         }
                     }
+                } label: {
+                    Image(systemName: "bookmark")
                 }
-            } else {
-                ForEach(RetentionPeriod.allCases) { period in
-                    Button("Save for \(period.days) Days") {
-                        save(period)
-                    }
-                }
+                .accessibilityLabel("Save for offline reading")
             }
-        } label: {
-            Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
         }
         .disabled(isSaving)
-        .accessibilityLabel(isSaved ? "Offline copy saved" : "Save for offline reading")
     }
 }

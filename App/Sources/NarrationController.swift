@@ -1,8 +1,8 @@
 import AVFoundation
 import Foundation
-import PosteriorCore
 import MediaPlayer
 import Observation
+import PosteriorCore
 
 enum ListeningMode: String, CaseIterable, Hashable, Identifiable, Sendable {
     case follow
@@ -20,26 +20,9 @@ enum ListeningMode: String, CaseIterable, Hashable, Identifiable, Sendable {
     }
 }
 
-private final class NarrationSpeechBridge: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-    var onWillSpeakRange: (@Sendable (String, NSRange) -> Void)?
-    var onDidFinish: (@Sendable (String) -> Void)?
-
-    func speechSynthesizer(
-        _ synthesizer: AVSpeechSynthesizer,
-        willSpeakRangeOfSpeechString characterRange: NSRange,
-        utterance: AVSpeechUtterance
-    ) {
-        onWillSpeakRange?(utterance.speechString, characterRange)
-    }
-
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        onDidFinish?(utterance.speechString)
-    }
-}
-
 @MainActor
 @Observable
-final class NarrationController {
+final class NarrationController: NSObject, AVAudioPlayerDelegate {
     var title = ""
     var author = ""
     var documentID: String?
@@ -47,6 +30,7 @@ final class NarrationController {
     var script: NarrationScript?
     var mode: ListeningMode = .follow
 
+    var isPreparing = false
     var isSpeaking = false
     var isPaused = false
     var isFinished = false
@@ -55,31 +39,37 @@ final class NarrationController {
     var currentWordRange: NSRange?
     var currentWordText: String?
     var progress: Double = 0
+    var currentTime: TimeInterval = 0
+    var totalDuration: TimeInterval = 0
     var errorMessage: String?
 
     @ObservationIgnored private let settings: SettingsStore
-    @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
-    @ObservationIgnored private let bridge = NarrationSpeechBridge()
-    @ObservationIgnored private var currentUtteranceText: String?
+    @ObservationIgnored private var audioPlayer: AVAudioPlayer?
+    @ObservationIgnored private var audioURL: URL?
+    @ObservationIgnored private var timeline: NarrationTimeline?
+    @ObservationIgnored private var renderTask: Task<Void, Never>?
+    @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
     @ObservationIgnored private var remoteTokens: [Any] = []
     @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var shouldPlayWhenReady = false
+    @ObservationIgnored private var pendingResume: PendingResume?
+    @ObservationIgnored private var renderedVoiceIdentifier: String?
+    @ObservationIgnored private var renderedSpeed: Double?
+    @ObservationIgnored private var renderedPitch: Double?
+    @ObservationIgnored private var renderingVoiceIdentifier: String?
+    @ObservationIgnored private var renderingSpeed: Double?
+    @ObservationIgnored private var renderingPitch: Double?
+
+    private struct PendingResume {
+        let sentenceID: Int
+        let fraction: Double
+    }
 
     init(settings: SettingsStore) {
         self.settings = settings
-        synthesizer.delegate = bridge
-
-        bridge.onWillSpeakRange = { [weak self] text, range in
-            Task { @MainActor in
-                self?.handleWillSpeak(text: text, range: range)
-            }
-        }
-        bridge.onDidFinish = { [weak self] text in
-            Task { @MainActor in
-                self?.handleDidFinish(text: text)
-            }
-        }
-
+        super.init()
         setupRemoteCommands()
         observeInterruptions()
     }
@@ -99,7 +89,11 @@ final class NarrationController {
     }
 
     var canPlay: Bool {
-        script != nil && !(script?.sentences.isEmpty ?? true)
+        audioPlayer != nil && timeline != nil && !isPreparing
+    }
+
+    var isActive: Bool {
+        script != nil && (isPreparing || isSpeaking || isPaused)
     }
 
     var nextSentenceText: String? {
@@ -107,21 +101,21 @@ final class NarrationController {
         return script.nextSentence(after: currentSentenceID)?.text
     }
 
-    var totalDuration: TimeInterval {
-        guard let script, script.wordCount > 0 else { return 0 }
-        let rate = max(0.5, min(settings.speechSpeed, 2.0))
-        return max(4, Double(script.wordCount) / (175.0 * rate) * 60.0)
-    }
-
     func open(document: ReaderDocument, startPlaying: Bool) {
         if documentID == document.id, script != nil {
-            if startPlaying, !isSpeaking {
-                play()
+            if isPreparing {
+                shouldPlayWhenReady = shouldPlayWhenReady || startPlaying
+                return
             }
-            return
+            if audioPlayer != nil {
+                if startPlaying, !isSpeaking {
+                    play()
+                }
+                return
+            }
         }
 
-        haltSpeech()
+        haltPlayback()
         title = document.title
         author = document.author
         documentID = document.id
@@ -147,61 +141,51 @@ final class NarrationController {
         currentWordRange = nil
         currentWordText = nil
         progress = 0
+        currentTime = 0
+        totalDuration = 0
         isFinished = false
         isPaused = false
+        isSpeaking = false
         errorMessage = nil
-        updateNowPlaying()
-
-        if startPlaying {
-            play()
-        }
+        pendingResume = nil
+        shouldPlayWhenReady = startPlaying
+        startRender(voice: settings.speechVoiceIdentifier, speed: settings.speechSpeed, pitch: settings.speechPitch, text: scriptText(nextScript))
     }
 
     func play() {
-        guard let script, !script.sentences.isEmpty else {
-            errorMessage = "There is no narration loaded."
+        guard let audioPlayer, !isPreparing else {
+            errorMessage = "Narration is not ready yet."
             return
         }
         if isSpeaking { return }
 
-        if isPaused, synthesizer.isPaused {
-            guard activateSession() else { return }
-            if synthesizer.continueSpeaking() {
-                isPaused = false
-                isSpeaking = true
-                updateNowPlaying()
-                return
-            }
-        }
-
-        if isFinished {
-            currentSentenceID = script.sentences.first?.id
-            currentParagraphID = script.sentences.first?.paragraphIndex
-            currentWordRange = nil
-            currentWordText = nil
-            progress = 0
+        if isFinished || audioPlayer.currentTime >= max(0, audioPlayer.duration - 0.05) {
+            audioPlayer.currentTime = 0
             isFinished = false
-        }
-
-        if currentSentenceID == nil {
-            currentSentenceID = script.sentences.first?.id
-            currentParagraphID = script.sentences.first?.paragraphIndex
+            currentTime = 0
+            progress = 0
+            updateTimeline(at: 0)
         }
 
         guard activateSession() else { return }
+        guard audioPlayer.play() else {
+            errorMessage = "Narration could not start audio playback."
+            return
+        }
+        isSpeaking = true
         isPaused = false
         isFinished = false
-        isSpeaking = true
-        speakCurrentSentence()
+        startProgressTask()
+        updateNowPlaying()
     }
 
     func pause() {
-        guard isSpeaking else { return }
-        let paused = synthesizer.pauseSpeaking(at: .immediate)
-        guard paused else { return }
-        isPaused = true
+        guard isSpeaking, let audioPlayer else { return }
+        audioPlayer.pause()
         isSpeaking = false
-        deactivateSession()
+        isPaused = true
+        stopProgressTask()
+        refreshFromPlayer()
         updateNowPlaying()
     }
 
@@ -214,23 +198,16 @@ final class NarrationController {
     }
 
     func stop() {
-        synthesizer.stopSpeaking(at: .immediate)
-        currentUtteranceText = nil
-        isSpeaking = false
-        isPaused = false
-        isFinished = false
-        progress = 0
+        haltPlayback()
+        title = ""
+        author = ""
+        documentID = nil
+        script = nil
+        currentSentenceID = nil
+        currentParagraphID = nil
         currentWordRange = nil
         currentWordText = nil
-        if let first = script?.sentences.first {
-            currentSentenceID = first.id
-            currentParagraphID = first.paragraphIndex
-        } else {
-            currentSentenceID = nil
-            currentParagraphID = nil
-        }
-        deactivateSession()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        mode = .follow
     }
 
     func nextSentence() {
@@ -239,7 +216,7 @@ final class NarrationController {
             finishPlayback()
             return
         }
-        jump(to: next)
+        seekToSentence(next)
     }
 
     func previousSentence() {
@@ -248,107 +225,313 @@ final class NarrationController {
         let target = current.flatMap { script.previousSentence(before: $0.id) }
             ?? script.sentences.first
         guard let target else { return }
-        jump(to: target)
+        seekToSentence(target)
     }
 
     func seek(seconds: TimeInterval) {
-        guard let script, totalDuration > 0, !script.sentences.isEmpty else { return }
-        let fraction = min(max(seconds / totalDuration, 0), 1)
-        let index = min(max(Int((fraction * Double(script.sentences.count - 1)).rounded()), 0), script.sentences.count - 1)
-        jump(to: script.sentences[index])
-    }
-
-    private func jump(to sentence: NarrationSentence) {
-        synthesizer.stopSpeaking(at: .immediate)
-        currentUtteranceText = nil
-        currentSentenceID = sentence.id
-        currentParagraphID = sentence.paragraphIndex
-        currentWordRange = nil
-        currentWordText = nil
+        guard let audioPlayer, totalDuration > 0 else { return }
+        let target = min(max(seconds, 0), totalDuration)
+        audioPlayer.currentTime = target
         isFinished = false
-        isPaused = false
-        isSpeaking = false
-
-        guard activateSession() else { return }
-        isSpeaking = true
-        speakCurrentSentence()
-    }
-
-    private func speakCurrentSentence() {
-        guard let script, let sentenceID = currentSentenceID,
-              let sentence = script.sentence(withID: sentenceID) else {
-            finishPlayback()
-            return
-        }
-
-        currentParagraphID = sentence.paragraphIndex
-        currentWordRange = nil
-        currentWordText = nil
-        currentUtteranceText = sentence.text
-
-        let utterance = AVSpeechUtterance(string: sentence.text)
-        utterance.voice = NarrationVoiceCatalog.resolve(identifier: settings.speechVoiceIdentifier)
-        let speed = Float(max(0.5, min(settings.speechSpeed, 2.0)))
-        utterance.rate = min(
-            max(AVSpeechUtteranceDefaultSpeechRate * speed, AVSpeechUtteranceMinimumSpeechRate),
-            AVSpeechUtteranceMaximumSpeechRate
-        )
-        utterance.pitchMultiplier = Float(max(0.85, min(settings.speechPitch, 1.15)))
-        utterance.postUtteranceDelay = 0.08
-        synthesizer.speak(utterance)
-        updateProgress()
+        currentTime = target
+        progress = totalDuration > 0 ? target / totalDuration : 0
+        updateTimeline(at: target)
         updateNowPlaying()
     }
 
-    private func handleWillSpeak(text: String, range: NSRange) {
-        guard text == currentUtteranceText,
-              let script,
-              let currentSentenceID,
-              let sentence = script.sentence(withID: currentSentenceID) else {
-            return
-        }
-        let full = sentence.text as NSString
-        guard range.location >= 0, range.length >= 0,
-              range.location + range.length <= full.length else {
-            return
-        }
-        currentWordRange = range
-        currentWordText = full.substring(with: range)
+    /// Updates the visible sentence and word while the scrubber is dragged,
+    /// without moving the audio until the drag ends.
+    func preview(at seconds: TimeInterval) {
+        guard totalDuration > 0 else { return }
+        let target = min(max(seconds, 0), totalDuration)
+        currentTime = target
+        progress = target / totalDuration
+        updateTimeline(at: target)
     }
 
-    private func handleDidFinish(text: String) {
-        guard text == currentUtteranceText else { return }
-        guard let script, let currentID = currentSentenceID,
-              let next = script.nextSentence(after: currentID) else {
-            finishPlayback()
+    func reconfigureIfNeeded() {
+        guard let script else { return }
+        let voice = settings.speechVoiceIdentifier
+        let speed = settings.speechSpeed
+        let pitch = settings.speechPitch
+
+        if isPreparing {
+            guard renderingVoiceIdentifier != voice
+                || renderingSpeed != speed
+                || renderingPitch != pitch else { return }
+            shouldPlayWhenReady = shouldPlayWhenReady || isSpeaking
+            startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
             return
         }
-        currentSentenceID = next.id
-        currentParagraphID = next.paragraphIndex
+
+        guard audioPlayer != nil else {
+            if !isPreparing {
+                shouldPlayWhenReady = false
+                startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
+            }
+            return
+        }
+
+        guard renderedVoiceIdentifier != voice
+            || renderedSpeed != speed
+            || renderedPitch != pitch else { return }
+
+        let wasPlaying = isSpeaking
+        let resume = currentResume()
+        stopCurrentAudio(keepScript: true)
+        pendingResume = resume
+        shouldPlayWhenReady = wasPlaying
+        startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
+    }
+
+    func clearError() {
+        errorMessage = nil
+    }
+
+    // MARK: - Rendering
+
+    private func scriptText(_ script: NarrationScript) -> String {
+        script.paragraphs.map(\.text).joined(separator: "\n\n")
+    }
+
+    private func startRender(voice: String?, speed: Double, pitch: Double, text: String) {
+        renderTask?.cancel()
+        renderTask = nil
+        generation += 1
+        let requestID = generation
+        isPreparing = true
+        errorMessage = nil
+        renderingVoiceIdentifier = voice
+        renderingSpeed = speed
+        renderingPitch = pitch
+        renderedVoiceIdentifier = nil
+        renderedSpeed = nil
+        renderedPitch = nil
+
+        renderTask = Task { [weak self] in
+            do {
+                let rendered = try await NarrationAudioRenderer.render(
+                    text: text,
+                    voiceIdentifier: voice,
+                    speed: speed,
+                    pitch: pitch
+                )
+                guard let self, !Task.isCancelled, requestID == self.generation else {
+                    try? FileManager.default.removeItem(at: rendered.fileURL)
+                    return
+                }
+                self.install(
+                    rendered,
+                    voice: voice,
+                    speed: speed,
+                    pitch: pitch
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, requestID == self.generation else { return }
+                self.failRender()
+            }
+        }
+    }
+
+    private func install(
+        _ rendered: RenderedNarration,
+        voice: String?,
+        speed: Double,
+        pitch: Double
+    ) {
+        do {
+            let player = try AVAudioPlayer(contentsOf: rendered.fileURL)
+            player.delegate = self
+            player.prepareToPlay()
+
+            if let old = audioURL, old != rendered.fileURL {
+                try? FileManager.default.removeItem(at: old)
+            }
+            audioPlayer?.delegate = nil
+            audioPlayer?.stop()
+            audioPlayer = player
+            audioURL = rendered.fileURL
+            renderedVoiceIdentifier = voice
+            renderedSpeed = speed
+            renderedPitch = pitch
+            renderingVoiceIdentifier = nil
+            renderingSpeed = nil
+            renderingPitch = nil
+            isPreparing = false
+            isSpeaking = false
+            isPaused = false
+            isFinished = false
+            totalDuration = player.duration
+            timeline = script.map {
+                NarrationTimeline.build(script: $0, duration: player.duration)
+            }
+            currentTime = 0
+            progress = 0
+            applyResumeIfNeeded()
+            if shouldPlayWhenReady {
+                shouldPlayWhenReady = false
+                play()
+            } else {
+                updateNowPlaying()
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: rendered.fileURL)
+            failRender()
+        }
+    }
+
+    private func failRender() {
+        isPreparing = false
+        isSpeaking = false
+        isPaused = false
+        renderingVoiceIdentifier = nil
+        renderingSpeed = nil
+        renderingPitch = nil
+        shouldPlayWhenReady = false
+        errorMessage = "Narration could not be prepared. Try again."
+        updateNowPlaying()
+    }
+
+    // MARK: - Playback state
+
+    private func seekToSentence(_ sentence: NarrationSentence) {
+        guard let timeline, let target = timeline.sentences.first(where: { $0.id == sentence.id }) else {
+            return
+        }
+        seek(seconds: target.start)
+    }
+
+    private func currentResume() -> PendingResume? {
+        guard let timeline, let currentSentenceID,
+              let sentence = timeline.sentences.first(where: { $0.id == currentSentenceID }) else {
+            return nil
+        }
+        let duration = max(0.001, sentence.end - sentence.start)
+        let fraction = min(max((currentTime - sentence.start) / duration, 0), 1)
+        return PendingResume(sentenceID: currentSentenceID, fraction: fraction)
+    }
+
+    private func applyResumeIfNeeded() {
+        guard let resume = pendingResume,
+              let timeline,
+              let sentence = timeline.sentences.first(where: { $0.id == resume.sentenceID }) else {
+            pendingResume = nil
+            updateTimeline(at: 0)
+            return
+        }
+        pendingResume = nil
+        let time = sentence.start + (sentence.end - sentence.start) * resume.fraction
+        audioPlayer?.currentTime = time
+        currentTime = time
+        progress = totalDuration > 0 ? time / totalDuration : 0
+        updateTimeline(at: time)
+    }
+
+    private func stopCurrentAudio(keepScript: Bool) {
+        audioPlayer?.delegate = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        stopProgressTask()
+        if let audioURL {
+            try? FileManager.default.removeItem(at: audioURL)
+            self.audioURL = nil
+        }
+        timeline = nil
+        isSpeaking = false
+        isPaused = false
+        isFinished = false
+        isPreparing = true
+        currentTime = 0
+        progress = 0
+        totalDuration = 0
+        renderedVoiceIdentifier = nil
+        renderedSpeed = nil
+        renderedPitch = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        if !keepScript {
+            script = nil
+        }
+    }
+
+    private func haltPlayback() {
+        renderTask?.cancel()
+        renderTask = nil
+        generation += 1
+        stopCurrentAudio(keepScript: true)
+        progressTask?.cancel()
+        progressTask = nil
+        isPreparing = false
+        shouldPlayWhenReady = false
+        pendingResume = nil
+        renderingVoiceIdentifier = nil
+        renderingSpeed = nil
+        renderingPitch = nil
+        currentSentenceID = nil
+        currentParagraphID = nil
         currentWordRange = nil
         currentWordText = nil
-        currentUtteranceText = nil
-        speakCurrentSentence()
+        deactivateSession()
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     private func finishPlayback() {
+        audioPlayer?.stop()
         isSpeaking = false
         isPaused = false
         isFinished = true
-        progress = 1
         currentWordRange = nil
         currentWordText = nil
-        currentUtteranceText = nil
-        deactivateSession()
+        stopProgressTask()
+        currentTime = totalDuration
+        progress = 1
         updateNowPlaying()
+        deactivateSession()
     }
 
-    private func updateProgress() {
-        guard let script, !script.sentences.isEmpty, let index = currentSentenceIndex else {
-            progress = 0
+    private func updateTimeline(at time: TimeInterval) {
+        guard let timeline, !timeline.isEmpty else {
+            currentSentenceID = nil
+            currentParagraphID = nil
+            currentWordRange = nil
+            currentWordText = nil
             return
         }
-        progress = Double(index) / Double(script.sentences.count)
+        guard let sentence = timeline.sentence(at: time) else { return }
+        currentSentenceID = sentence.id
+        currentParagraphID = sentence.paragraphIndex
+        if let word = timeline.word(at: time, in: sentence) {
+            currentWordRange = word.range
+            currentWordText = word.text
+        } else {
+            currentWordRange = nil
+            currentWordText = nil
+        }
+    }
+
+    private func refreshFromPlayer() {
+        guard let audioPlayer else { return }
+        let time = min(max(audioPlayer.currentTime, 0), max(audioPlayer.duration, 0))
+        currentTime = time
+        progress = totalDuration > 0 ? min(max(time / totalDuration, 0), 1) : 0
+        updateTimeline(at: time)
+    }
+
+    private func startProgressTask() {
+        stopProgressTask()
+        progressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, !Task.isCancelled else { break }
+                self.refreshFromPlayer()
+            }
+        }
+    }
+
+    private func stopProgressTask() {
+        progressTask?.cancel()
+        progressTask = nil
     }
 
     // MARK: - Audio session
@@ -451,13 +634,15 @@ final class NarrationController {
     }
 
     private func updateNowPlaying() {
-        guard script != nil, !title.isEmpty else {
+        guard let audioPlayer, script != nil, !title.isEmpty else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
 
-        let duration = totalDuration
-        let elapsed = isFinished ? duration : max(0, min(duration, duration * progress))
+        let duration = max(totalDuration, audioPlayer.duration)
+        let elapsed = isFinished
+            ? duration
+            : min(max(audioPlayer.currentTime, 0), max(duration, 0))
         let rate: Double = isSpeaking ? 1 : 0
 
         var info: [String: Any] = [
@@ -469,6 +654,7 @@ final class NarrationController {
             MPNowPlayingInfoPropertyPlaybackRate: rate,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyIsLiveStream: false,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         if let documentID {
             info[MPNowPlayingInfoPropertyExternalContentIdentifier] = documentID
@@ -476,22 +662,24 @@ final class NarrationController {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    func clearError() {
-        errorMessage = nil
+    // MARK: - AVAudioPlayerDelegate
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let playerID = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.audioPlayer,
+                  ObjectIdentifier(current) == playerID else { return }
+            self.finishPlayback()
+        }
     }
 
-    private func haltSpeech() {
-        synthesizer.stopSpeaking(at: .immediate)
-        currentUtteranceText = nil
-        isSpeaking = false
-        isPaused = false
-        isFinished = false
-        progress = 0
-        currentSentenceID = nil
-        currentParagraphID = nil
-        currentWordRange = nil
-        currentWordText = nil
-        deactivateSession()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        let playerID = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.audioPlayer,
+                  ObjectIdentifier(current) == playerID else { return }
+            self.errorMessage = "Narration audio could not be decoded."
+            self.finishPlayback()
+        }
     }
 }

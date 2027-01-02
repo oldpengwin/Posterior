@@ -18,7 +18,7 @@ enum Forum: String, Codable, CaseIterable, Hashable, Identifiable, Sendable {
     var menuTitle: String {
         switch self {
         case .lessWrong: return "LessWrong"
-        case .eaForum: return "Effective Altruism"
+        case .eaForum: return "EA Forum"
         case .alignmentForum: return "Alignment Forum"
         }
     }

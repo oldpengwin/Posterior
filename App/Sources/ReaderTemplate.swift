@@ -1,7 +1,12 @@
 import Foundation
 
 enum ReaderTemplate {
-    static func document(for document: ReaderDocument) -> String {
+    static func readerScale(for fontSize: Double) -> Double {
+        min(max(fontSize / 19, 0.75), 1.45)
+    }
+
+    static func document(for document: ReaderDocument, readerFontSize: Double = 19) -> String {
+        let readerScale = readerScale(for: readerFontSize)
         let title = HTMLProcessor.escapeHTML(document.title)
         let context = document.context.map { "<p class=\"post-context\">\(HTMLProcessor.escapeHTML($0))</p>" } ?? ""
 
@@ -43,6 +48,7 @@ enum ReaderTemplate {
           <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data: https:; style-src 'self' 'unsafe-inline' file:; script-src 'self' file:; font-src 'self' file:; connect-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
           <link rel="stylesheet" href="../../Assets/katex/katex.min.css">
           <link rel="stylesheet" href="../../Assets/reader.css">
+          <style>:root { --reader-scale: \(readerScale); }</style>
           <title>\(title)</title>
         </head>
         <body class="forum-\(document.forum.rawValue)">

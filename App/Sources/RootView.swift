@@ -8,9 +8,36 @@ enum AppTab: Hashable {
 }
 
 struct RootView: View {
+    @Environment(AppEnvironment.self) private var app
     @State private var selection: AppTab = .home
+    @State private var showNarration = false
 
     var body: some View {
+        tabsWithAccessory
+            .fullScreenCover(isPresented: $showNarration) {
+                NavigationStack {
+                    NarrationView()
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var tabsWithAccessory: some View {
+        if #available(iOS 26.1, *) {
+            tabs.tabViewBottomAccessory(isEnabled: app.narration.isActive) {
+                NarrationMiniPlayer { showNarration = true }
+            }
+        } else {
+            tabs.safeAreaInset(edge: .bottom, spacing: 0) {
+                if app.narration.isActive {
+                    NarrationMiniPlayer { showNarration = true }
+                        .background(.bar)
+                }
+            }
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $selection) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack {

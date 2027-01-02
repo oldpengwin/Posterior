@@ -5,6 +5,9 @@ struct NarrationView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
 
+    @State private var scrubTime: TimeInterval?
+    @State private var wasPlayingBeforeScrub = false
+
     private let speeds: [Double] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
     var body: some View {
@@ -63,11 +66,29 @@ struct NarrationView: View {
         } message: {
             Text(app.narration.errorMessage ?? "")
         }
+        .onChange(of: app.settings.speechSpeed) { _, _ in
+            app.narration.reconfigureIfNeeded()
+        }
+        .onChange(of: app.settings.speechPitch) { _, _ in
+            app.narration.reconfigureIfNeeded()
+        }
+        .onChange(of: app.settings.speechVoiceIdentifier) { _, _ in
+            app.narration.reconfigureIfNeeded()
+        }
     }
 
     @ViewBuilder
     private func content(_ narration: NarrationController) -> some View {
-        if narration.script == nil {
+        let fontSize = app.settings.readerFontSize
+        if narration.isPreparing {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Preparing narration…")
+                    .font(.subheadline)
+                    .foregroundStyle(narration.forum.theme.textSecondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if narration.script == nil {
             ContentUnavailableView(
                 "Nothing to read",
                 systemImage: "text.alignleft",
@@ -82,15 +103,21 @@ struct NarrationView: View {
                     currentParagraphID: narration.currentParagraphID,
                     currentSentenceID: narration.currentSentenceID,
                     currentWordRange: narration.currentWordRange,
+                    fontSize: fontSize,
                     theme: narration.forum.theme
                 )
             case .focus:
-                NarrationFocusView(word: narration.currentWordText, theme: narration.forum.theme)
+                NarrationFocusView(
+                    word: narration.currentWordText,
+                    fontSize: fontSize,
+                    theme: narration.forum.theme
+                )
             case .captions:
                 NarrationCaptionsView(
                     current: narration.currentSentenceText,
                     next: narration.nextSentenceText,
                     currentWordRange: narration.currentWordRange,
+                    fontSize: fontSize,
                     theme: narration.forum.theme
                 )
             }
@@ -99,10 +126,44 @@ struct NarrationView: View {
 
     private func transport(_ narration: NarrationController) -> some View {
         let theme = narration.forum.theme
-        return VStack(spacing: 10) {
-            ProgressView(value: max(0, min(1, narration.progress)), total: 1)
-                .tint(theme.primary)
-                .accessibilityLabel("Narration progress")
+        let position = scrubTime ?? narration.currentTime
+        return VStack(spacing: 8) {
+            Slider(
+                value: Binding(
+                    get: { position },
+                    set: { newValue in
+                        scrubTime = newValue
+                        narration.preview(at: newValue)
+                    }
+                ),
+                in: 0...max(narration.totalDuration, 0.01),
+                onEditingChanged: { editing in
+                    if editing {
+                        wasPlayingBeforeScrub = narration.isSpeaking
+                        narration.pause()
+                        narration.mode = .captions
+                    } else {
+                        let target = scrubTime ?? narration.currentTime
+                        scrubTime = nil
+                        narration.seek(seconds: target)
+                        if wasPlayingBeforeScrub {
+                            narration.play()
+                        }
+                    }
+                }
+            )
+            .tint(theme.primary)
+            .disabled(narration.isPreparing || narration.totalDuration <= 0)
+            .accessibilityLabel("Narration position")
+            .accessibilityValue("\(formatDuration(position)) of \(formatDuration(narration.totalDuration))")
+
+            HStack {
+                Text(formatDuration(position))
+                Spacer()
+                Text("-\(formatDuration(max(0, narration.totalDuration - position)))")
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(theme.textSecondary)
 
             HStack(spacing: 22) {
                 Button {
@@ -171,6 +232,17 @@ struct NarrationView: View {
     private func speedLabel(_ speed: Double) -> String {
         String(format: "%.2g×", speed)
     }
+
+    private func formatDuration(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds).rounded(.down))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let remainder = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, remainder)
+        }
+        return String(format: "%d:%02d", minutes, remainder)
+    }
 }
 
 private struct NarrationFollowView: View {
@@ -178,6 +250,7 @@ private struct NarrationFollowView: View {
     let currentParagraphID: Int?
     let currentSentenceID: Int?
     let currentWordRange: NSRange?
+    let fontSize: Double
     let theme: ForumTheme
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -192,6 +265,7 @@ private struct NarrationFollowView: View {
                                 paragraph: paragraph,
                                 currentSentenceID: currentSentenceID,
                                 currentWordRange: currentWordRange,
+                                fontSize: fontSize,
                                 theme: theme
                             )
                             .id(paragraph.id)
@@ -221,11 +295,12 @@ private struct NarrationParagraphText: View {
     let paragraph: NarrationParagraph
     let currentSentenceID: Int?
     let currentWordRange: NSRange?
+    let fontSize: Double
     let theme: ForumTheme
 
     var body: some View {
         Text(attributedText)
-            .font(.lwSerif(.body))
+            .font(.system(size: fontSize, design: .serif))
             .foregroundStyle(theme.textPrimary)
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
@@ -260,13 +335,15 @@ private struct NarrationParagraphText: View {
 
 private struct NarrationFocusView: View {
     let word: String?
+    let fontSize: Double
     let theme: ForumTheme
 
     var body: some View {
+        let size = 64 * ReaderTemplate.readerScale(for: fontSize)
         VStack {
             Spacer()
             Text(attributedWord)
-                .font(theme.serifHeadings ? .lwDisplay(size: 64) : .system(size: 64, weight: .bold))
+                .font(theme.serifHeadings ? .lwDisplay(size: size) : .system(size: size, weight: .bold))
                 .foregroundStyle(theme.textPrimary)
                 .minimumScaleFactor(0.32)
                 .lineLimit(1)
@@ -297,35 +374,43 @@ private struct NarrationCaptionsView: View {
     let current: String?
     let next: String?
     let currentWordRange: NSRange?
+    let fontSize: Double
     let theme: ForumTheme
 
     var body: some View {
-        VStack(alignment: .center, spacing: 18) {
-            Spacer()
-            if let current {
-                Text(attributedCurrent(current))
-                    .font(theme.serifHeadings ? .lwSerif(.title2, weight: .semibold) : .system(.title2, weight: .bold))
-                    .foregroundStyle(theme.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(4)
-                    .minimumScaleFactor(0.75)
-                    .padding(.horizontal, 24)
-            } else {
-                Text("Waiting for narration…")
-                    .font(.lwSerif(.title3))
-                    .foregroundStyle(theme.textSecondary)
+        let scale = ReaderTemplate.readerScale(for: fontSize)
+        let currentSize = 22 * scale
+        let nextSize = 20 * scale
+
+        ScrollView {
+            VStack(alignment: .center, spacing: 18) {
+                if let current {
+                    Text(attributedCurrent(current))
+                        .font(theme.serifHeadings
+                            ? .system(size: currentSize, weight: .semibold, design: .serif)
+                            : .system(size: currentSize, weight: .bold))
+                        .foregroundStyle(theme.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 24)
+                } else {
+                    Text("Waiting for narration…")
+                        .font(.system(size: nextSize, design: .serif))
+                        .foregroundStyle(theme.textSecondary)
+                }
+                if let next, !next.isEmpty {
+                    Text(next)
+                        .font(.system(size: nextSize, design: .serif))
+                        .foregroundStyle(theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 28)
+                }
             }
-            if let next, !next.isEmpty {
-                Text(next)
-                    .font(.lwSerif(.title3))
-                    .foregroundStyle(theme.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .padding(.horizontal, 28)
-            }
-            Spacer()
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
         }
+        .defaultScrollAnchor(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

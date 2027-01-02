@@ -122,6 +122,33 @@ struct YouView: View {
             .listRowBackground(Color.lwPaper)
 
             Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Text Size")
+                        Spacer()
+                        Text("\(Int(settings.readerFontSize)) pt")
+                            .foregroundStyle(Color.lwTextSecondary)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $settings.readerFontSize, in: 15...26, step: 1)
+                        .tint(app.selectedForum.theme.primary)
+                        .accessibilityLabel("Reading text size")
+                        .accessibilityValue("\(Int(settings.readerFontSize)) points")
+                    Text("Reading shapes attention. Make the type comfortable for you.")
+                        .font(.system(size: settings.readerFontSize, design: .serif))
+                        .foregroundStyle(Color.lwTextPrimary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+            } header: {
+                Text("Reading")
+            } footer: {
+                Text("Applies to articles, comments, and the narration text.")
+            }
+            .listRowBackground(Color.lwPaper)
+
+            Section {
                 NavigationLink {
                     NarrationSettingsView()
                 } label: {

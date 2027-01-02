@@ -34,8 +34,15 @@ struct NarrationSettingsView: View {
                             .monospacedDigit()
                             .foregroundStyle(Color.lwTextSecondary)
                     }
-                    Slider(value: $settings.speechSpeed, in: 0.5...2.0, step: 0.05)
-                        .tint(theme.primary)
+                    Slider(
+                        value: $settings.speechSpeed,
+                        in: 0.5...2.0,
+                        step: 0.05,
+                        onEditingChanged: { editing in
+                            if !editing { app.narration.reconfigureIfNeeded() }
+                        }
+                    )
+                    .tint(theme.primary)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -46,13 +53,20 @@ struct NarrationSettingsView: View {
                             .monospacedDigit()
                             .foregroundStyle(Color.lwTextSecondary)
                     }
-                    Slider(value: $settings.speechPitch, in: 0.85...1.15, step: 0.05)
-                        .tint(theme.primary)
+                    Slider(
+                        value: $settings.speechPitch,
+                        in: 0.85...1.15,
+                        step: 0.05,
+                        onEditingChanged: { editing in
+                            if !editing { app.narration.reconfigureIfNeeded() }
+                        }
+                    )
+                    .tint(theme.primary)
                 }
             } header: {
                 Text("Delivery")
             } footer: {
-                Text("Speed is applied to the system speech rate. A pitch near 1.0 is the voice’s natural register.")
+                Text("Speed and pitch are applied when narration is prepared. Changing them restarts the current narration at the same sentence.")
             }
             .listRowBackground(Color.lwPaper)
 
@@ -70,5 +84,8 @@ struct NarrationSettingsView: View {
         .background(Color.lwPage.ignoresSafeArea())
         .navigationTitle("Narration")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: settings.speechVoiceIdentifier) { _, _ in
+            app.narration.reconfigureIfNeeded()
+        }
     }
 }
