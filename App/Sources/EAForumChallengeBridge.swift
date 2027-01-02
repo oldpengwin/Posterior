@@ -37,7 +37,11 @@ final class EAForumChallengeBridge: NSObject {
         super.init()
     }
 
-    func graphQL(body: Data, loginToken: String?) async throws -> GraphQLResponse {
+    func graphQL(
+        body: Data,
+        loginToken: String?,
+        canRetry: Bool = true
+    ) async throws -> GraphQLResponse {
         try await prepare()
         let payload = String(decoding: body, as: UTF8.self)
         let result: Any
@@ -67,11 +71,12 @@ final class EAForumChallengeBridge: NSObject {
         }
         let data = Data(text.utf8)
         if status == 429 || Self.isChallenge(status: status, text: text) {
+            guard canRetry else { throw APIError.rateLimited }
             // The page's own fetch was challenged. Reload the origin once and
             // try the same fetch again; the checkpoint runs in this browser.
             isPrepared = false
             try await prepare()
-            return try await graphQL(body: body, loginToken: loginToken)
+            return try await graphQL(body: body, loginToken: loginToken, canRetry: false)
         }
         return GraphQLResponse(data: data, statusCode: status)
     }

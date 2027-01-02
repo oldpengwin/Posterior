@@ -95,6 +95,69 @@ final class ReaderNavigationGateTests: XCTestCase {
     }
 }
 
+final class ReaderVoteFooterTests: XCTestCase {
+    private func document(kind: OfflineContentKind = .post) -> ReaderDocument {
+        ReaderDocument(
+            id: "post-1",
+            forum: .lessWrong,
+            title: "A post",
+            context: nil,
+            author: "Author",
+            authorURL: nil,
+            postedAt: nil,
+            readTimeMinutes: 5,
+            scoreText: "1303",
+            sourceURL: "https://www.lesswrong.com/posts/post-1",
+            bodyHTML: "<p>Body.</p>",
+            plainText: "Body.",
+            kind: kind,
+            archiveID: nil
+        )
+    }
+
+    func testPostReaderPutsVotingAfterTheArticleAndBeforeTheOutboundFooter() {
+        let html = ReaderTemplate.document(
+            for: document(),
+            vote: PostVoteState(score: 1303, currentUserVote: "smallUpvote"),
+            includeVoting: true,
+            voterSignedIn: true
+        )
+        XCTAssertTrue(html.contains("id=\"post-voting\""))
+        XCTAssertTrue(html.contains("data-posterior-vote=\"up\""))
+        XCTAssertTrue(html.contains(">1303</span> points"))
+        XCTAssertTrue(html.contains("is-active"))
+        XCTAssertTrue(html.contains("data-signed-in=\"true\""))
+
+        guard let article = html.range(of: "post-body"),
+              let voting = html.range(of: "id=\"post-voting\""),
+              let footer = html.range(of: "class=\"post-footer\"") else {
+            return XCTFail("expected article, voting and footer sections")
+        }
+        XCTAssertLessThan(article.lowerBound, voting.lowerBound)
+        XCTAssertLessThan(voting.lowerBound, footer.lowerBound)
+    }
+
+    func testTheVoteFooterIsOnlyIncludedForPostReaderPages() {
+        let withoutVoting = ReaderTemplate.document(for: document(), includeVoting: false)
+        XCTAssertFalse(withoutVoting.contains("id=\"post-voting\""))
+        let epub = ReaderTemplate.document(
+            for: document(kind: .epub),
+            includeVoting: false
+        )
+        XCTAssertFalse(epub.contains("id=\"post-voting\""))
+    }
+}
+
+@MainActor
+final class EAForumChallengeTests: XCTestCase {
+    func testVercelChallengesAreClassified() {
+        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 429, text: ""))
+        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 403, text: "Vercel Security Checkpoint"))
+        XCTAssertTrue(EAForumChallengeBridge.isChallenge(status: 200, text: "{\"code\":\"challenge\"}"))
+        XCTAssertFalse(EAForumChallengeBridge.isChallenge(status: 200, text: "{\"data\":{}}"))
+    }
+}
+
 final class CommentTreeTests: XCTestCase {
     func testCommentsKeepNestedBranches() throws {
         let json = """
