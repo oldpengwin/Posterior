@@ -111,7 +111,7 @@ enum AppTypography {
             let bold = weight == .bold || weight == .semibold
             return .custom(bold ? "OpenDyslexic-Bold" : "OpenDyslexic-Regular", size: size)
         }
-        return .system(size: size, design: .serif, weight: weight)
+        return .system(size: size, weight: weight, design: .serif)
     }
 }
 
