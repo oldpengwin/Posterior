@@ -84,15 +84,15 @@ enum EPUBImportError: Error, Equatable, Sendable {
         case .unsupportedFileType:
             return "Choose an .epub file."
         case .fileTooLarge(let maxBytes):
-            return "This EPUB is larger than \(Self.byteText(maxBytes)) and canâ€™t be imported."
+            return "This EPUB is larger than \(Self.byteText(maxBytes)) and can’t be imported."
         case .unreadableArchive:
-            return "This file isnâ€™t a readable EPUB archive."
+            return "This file isn’t a readable EPUB archive."
         case .tooManyEntries(let maxCount):
-            return "This EPUB contains more than \(maxCount) files and canâ€™t be imported."
+            return "This EPUB contains more than \(maxCount) files and can’t be imported."
         case .entryTooLarge(let maxBytes):
-            return "A file inside this EPUB is larger than \(Self.byteText(maxBytes)) and canâ€™t be imported."
+            return "A file inside this EPUB is larger than \(Self.byteText(maxBytes)) and can’t be imported."
         case .totalTooLarge(let maxBytes):
-            return "This EPUB expands to more than \(Self.byteText(maxBytes)) and canâ€™t be imported."
+            return "This EPUB expands to more than \(Self.byteText(maxBytes)) and can’t be imported."
         case .unsafeEntryPath:
             return "This EPUB contains an unsafe file path."
         case .duplicateEntry:
@@ -102,27 +102,27 @@ enum EPUBImportError: Error, Equatable, Sendable {
         case .missingPackage:
             return "This EPUB is missing its package document."
         case .malformedPackage:
-            return "This EPUBâ€™s package metadata is broken."
+            return "This EPUB’s package metadata is broken."
         case .encryptedContent:
             return "This EPUB is encrypted or DRM-protected. Only DRM-free books can be imported."
         case .fixedLayout:
             return "This EPUB uses a fixed page layout. Only reflowable books can be imported."
         case .tooManyChapters(let maxCount):
-            return "This EPUB has more than \(maxCount) chapters and canâ€™t be imported."
+            return "This EPUB has more than \(maxCount) chapters and can’t be imported."
         case .missingContent:
-            return "This EPUBâ€™s reading order points to a missing chapter."
+            return "This EPUB’s reading order points to a missing chapter."
         case .malformedContent:
             return "A chapter in this EPUB could not be read."
         case .chapterTooLarge(let maxBytes):
-            return "A chapter in this EPUB is larger than \(Self.byteText(maxBytes)) and canâ€™t be imported."
+            return "A chapter in this EPUB is larger than \(Self.byteText(maxBytes)) and can’t be imported."
         case .tooManyImageReferences(let maxCount):
-            return "This EPUB references more than \(maxCount) images and canâ€™t be imported."
+            return "This EPUB references more than \(maxCount) images and can’t be imported."
         case .tooManyImageElements(let maxCount):
-            return "A chapter in this EPUB contains more than \(maxCount) images and canâ€™t be imported."
+            return "A chapter in this EPUB contains more than \(maxCount) images and can’t be imported."
         case .tooManyHTMLElements(let maxCount):
-            return "A chapter in this EPUB contains more than \(maxCount) elements and canâ€™t be imported."
+            return "A chapter in this EPUB contains more than \(maxCount) elements and can’t be imported."
         case .contentTooLarge(let maxBytes):
-            return "This EPUBâ€™s text is larger than \(Self.byteText(maxBytes)) after preparation and canâ€™t be imported."
+            return "This EPUB’s text is larger than \(Self.byteText(maxBytes)) after preparation and can’t be imported."
         case .noReadableContent:
             return "This EPUB has no XHTML chapters to read."
         }

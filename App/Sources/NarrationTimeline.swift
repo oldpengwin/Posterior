@@ -258,3 +258,160 @@ struct NarrationTimeline: Sendable {
         return max(1, weight)
     }
 }
+
+// MARK: - Scrub preview
+
+/// A compact, caption-like window of the spoken script around a scrub target.
+/// Rows are sentences so the preview can scroll as the target moves; a real
+/// chapter heading keeps its section mark. Articles with no headings produce
+/// `chapterCount == 0` and no section marks at all.
+struct NarrationScrubPreview: Equatable, Sendable {
+    struct Row: Identifiable, Equatable, Sendable {
+        let id: Int
+        let text: String
+        /// The chapter this row belongs to when the row is a heading sentence.
+        let chapterID: Int?
+        let chapterOrdinal: Int?
+        let isHeading: Bool
+        /// True only for the first sentence of a chapter's heading paragraph.
+        let isSectionStart: Bool
+    }
+
+    let rows: [Row]
+    let focusRowID: Int?
+    let chapterID: Int?
+    let chapterOrdinal: Int?
+    let chapterCount: Int
+    let chapterTitle: String?
+}
+
+extension NarrationTimeline {
+    /// Clamps a scrub target to the article's current global duration. Keeping
+    /// this one rule in one place stops the preview and the committed seek from
+    /// disagreeing at either end of the bar.
+    static func clampedScrubTime(
+        _ seconds: TimeInterval,
+        duration: TimeInterval
+    ) -> TimeInterval {
+        let safeDuration = max(duration, 0)
+        let finite = seconds.isFinite ? seconds : 0
+        return min(max(finite, 0), safeDuration)
+    }
+
+    func scrubPreview(
+        at time: TimeInterval,
+        script: NarrationScript,
+        chapters: [NarrationChapter],
+        before: Int = 2,
+        after: Int = 4
+    ) -> NarrationScrubPreview? {
+        let all = script.sentences
+        guard !all.isEmpty else { return nil }
+
+        let target = NarrationTimeline.clampedScrubTime(time, duration: duration)
+        let focusIndex: Int
+        if let focused = sentence(at: target),
+           let index = all.firstIndex(where: { $0.id == focused.id }) {
+            focusIndex = index
+        } else {
+            focusIndex = 0
+        }
+        let focus = all[focusIndex]
+
+        let ordinalByChapterID = Dictionary(
+            chapters.enumerated().map { ($0.element.id, $0.offset + 1) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let headingByParagraph = Dictionary(
+            chapters.map { ($0.headingParagraphIndex, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        // The last real heading at or before the focus sentence is the current
+        // chapter. A target in the title/byline/lead stays outside every
+        // chapter, so the preview never invents one.
+        let currentChapter = chapters
+            .filter { $0.headingParagraphIndex <= focus.paragraphIndex }
+            .max { $0.headingParagraphIndex < $1.headingParagraphIndex }
+
+        let lower = max(0, focusIndex - max(before, 0))
+        let upper = min(all.count - 1, focusIndex + max(after, 0))
+        guard lower <= upper else { return nil }
+
+        let rows = all[lower...upper].map { sentence -> NarrationScrubPreview.Row in
+            let heading = headingByParagraph[sentence.paragraphIndex]
+            let firstSentenceID = script.paragraphs.indices.contains(sentence.paragraphIndex)
+                ? script.paragraphs[sentence.paragraphIndex].sentences.first?.id
+                : nil
+            return NarrationScrubPreview.Row(
+                id: sentence.id,
+                text: sentence.text,
+                chapterID: heading?.id,
+                chapterOrdinal: heading.flatMap { ordinalByChapterID[$0.id] },
+                isHeading: heading != nil,
+                isSectionStart: heading != nil && firstSentenceID == sentence.id
+            )
+        }
+
+        return NarrationScrubPreview(
+            rows: rows,
+            focusRowID: focus.id,
+            chapterID: currentChapter?.id,
+            chapterOrdinal: currentChapter.flatMap { ordinalByChapterID[$0.id] },
+            chapterCount: chapters.count,
+            chapterTitle: currentChapter?.title
+        )
+    }
+}
+
+// MARK: - Chapter-start scroll snapping
+
+/// The Follow view's chapter-entry snap state. Pure and clock-injected so the
+/// snap/hold/follow transitions can be tested without SwiftUI: the view hands
+/// it a timestamp whenever the current chapter or paragraph changes.
+struct NarrationChapterScrollSnap: Equatable, Sendable {
+    enum Action: Equatable, Sendable {
+        /// Entered a new chapter: scroll to its heading and start the hold.
+        case snap
+        /// Inside the post-snap hold: suppress follow scrolling.
+        case hold
+        /// No new chapter and no hold: follow the current paragraph.
+        case follow
+    }
+
+    private(set) var chapterID: Int?
+    private(set) var holdUntil: TimeInterval
+    let holdDuration: TimeInterval
+
+    init(holdDuration: TimeInterval = 1.0) {
+        self.holdDuration = max(holdDuration, 0)
+        self.holdUntil = -Double.greatestFiniteMagnitude
+    }
+
+    /// Records the chapter already on screen when the view appears. Only a
+    /// later change of chapter snaps, so opening mid-chapter does not yank the
+    /// reader to the section start.
+    mutating func prime(chapterID: Int?) {
+        self.chapterID = chapterID
+        holdUntil = -Double.greatestFiniteMagnitude
+    }
+
+    @discardableResult
+    mutating func update(chapterID newValue: Int?, now: TimeInterval) -> Action {
+        guard newValue != chapterID else {
+            return now < holdUntil ? .hold : .follow
+        }
+        chapterID = newValue
+        guard newValue != nil else {
+            // The lead before the first heading is not a chapter; follow it
+            // normally and never show a section mark for it.
+            holdUntil = -Double.greatestFiniteMagnitude
+            return .follow
+        }
+        holdUntil = now + holdDuration
+        return .snap
+    }
+
+    func allowsFollow(at now: TimeInterval) -> Bool {
+        now >= holdUntil
+    }
+}

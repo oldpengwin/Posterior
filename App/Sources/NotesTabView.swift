@@ -1,10 +1,26 @@
 import PosteriorCore
 import SwiftUI
+import UniformTypeIdentifiers
+
+private enum NotesTabAlert: Identifiable {
+    case deleteNote(PostNote)
+    case message(title: String, message: String)
+
+    var id: String {
+        switch self {
+        case .deleteNote(let note): return "delete-\(note.postID)"
+        case .message(let title, let message): return "message-\(title)-\(message)"
+        }
+    }
+}
 
 struct NotesTabView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
-    @State private var pendingDelete: PostNote?
+    @State private var activeAlert: NotesTabAlert?
+    @State private var showImporter = false
+    @State private var importedPostID: String?
+    @State private var isImporting = false
 
     var body: some View {
         Group {
@@ -22,6 +38,23 @@ struct NotesTabView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.lwPage.ignoresSafeArea())
         .navigationTitle("Notes")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if isImporting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Importing note")
+                } else {
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Label("Import note", systemImage: "square.and.arrow.down")
+                    }
+                    .accessibilityLabel("Import a note")
+                    .disabled(app.notes.isLoading)
+                }
+            }
+        }
         .task {
             await app.notes.loadIfNeeded()
             await app.notes.flush()
@@ -30,16 +63,76 @@ struct NotesTabView: View {
             guard phase == .background else { return }
             Task { await app.notes.flush() }
         }
-        .alert(item: $pendingDelete) { note in
-            Alert(
-                title: Text("Delete this note?"),
-                message: Text("The Markdown file and all of its marks on the post will be removed. This can’t be undone."),
-                primaryButton: .destructive(Text("Delete")) {
-                    Task { _ = await app.notes.deleteNote(postID: note.postID) }
-                },
-                secondaryButton: .cancel()
-            )
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: importContentTypes
+        ) { result in
+            handleImport(result)
         }
+        .navigationDestination(item: $importedPostID) { postID in
+            NoteDetailView(postID: postID)
+        }
+        .alert(item: $activeAlert) { alert in
+            switch alert {
+            case .deleteNote(let note):
+                return Alert(
+                    title: Text("Delete entire note?"),
+                    message: Text("The Markdown file and all of its marks on the post will be removed. This can’t be undone."),
+                    primaryButton: .destructive(Text("Delete")) {
+                        Task { _ = await app.notes.deleteNote(postID: note.postID) }
+                    },
+                    secondaryButton: .cancel()
+                )
+            case .message(let title, let message):
+                return Alert(
+                    title: Text(title),
+                    message: Text(message),
+                    dismissButton: .default(Text("OK"))
+                )
+            }
+        }
+    }
+
+    private var importContentTypes: [UTType] {
+        var types: [UTType] = [.markdown]
+        for fileExtension in ["md", "markdown"] {
+            if let type = UTType(filenameExtension: fileExtension), !types.contains(type) {
+                types.append(type)
+            }
+        }
+        return types
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            guard !isImportCancellation(error) else { return }
+            activeAlert = .message(
+                title: "Couldn’t import note",
+                message: "The file picker couldn’t provide that note. Try choosing it again."
+            )
+        case .success(let url):
+            guard !isImporting else { return }
+            isImporting = true
+            Task { @MainActor in
+                defer { isImporting = false }
+                switch await app.notes.importNote(from: url) {
+                case .success(let note):
+                    importedPostID = note.postID
+                case .failure(let failure):
+                    activeAlert = .message(
+                        title: "Couldn’t import note",
+                        message: failure.userMessage
+                    )
+                }
+            }
+        }
+    }
+
+    private func isImportCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError
     }
 
     private var hasStatus: Bool {
@@ -76,7 +169,7 @@ struct NotesTabView: View {
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
-                            pendingDelete = note
+                            activeAlert = .deleteNote(note)
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
@@ -124,6 +217,12 @@ struct NotesTabView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+
+            Button("Import Note") {
+                showImporter = true
+            }
+            .buttonStyle(.bordered)
+            .disabled(isImporting || app.notes.loadErrorMessage != nil)
         }
     }
 }
@@ -162,16 +261,71 @@ struct NoteDetailView: View {
     let postID: String
     @State private var selectedEntryID: UUID?
     @State private var showDeleteConfirmation = false
+    @State private var showBrowser = false
 
     private var note: PostNote? {
         app.notes.note(for: postID)
     }
 
+    private var noteForum: Forum? {
+        guard let note, !note.forumName.isEmpty else { return nil }
+        return Forum.allCases.first { $0.title == note.forumName }
+    }
+
+    /// PostDetailView loads through the selected forum's API client, so it can
+    /// resolve the original post only when the note belongs to that forum.
+    private var canOpenInReader: Bool {
+        note != nil && noteForum == app.selectedForum
+    }
+
+    /// Imported notes from another forum (or with an unrecognised forum name)
+    /// still have a source URL; the in-app browser resolves those instead of
+    /// leaving the app for Safari. Only web links are handed to the browser.
+    private var browserSourceURL: URL? {
+        guard let note,
+              let sourceURL = note.sourceURL,
+              let url = URL(string: sourceURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        return url
+    }
+
     private var theme: ForumTheme {
-        if let note, let forum = Forum.allCases.first(where: { $0.title == note.forumName }) {
+        if let forum = noteForum {
             return forum.theme
         }
         return app.selectedForum.theme
+    }
+
+    @ViewBuilder
+    private var openPostAction: some View {
+        Group {
+            if canOpenInReader {
+                NavigationLink {
+                    PostDetailView(postID: postID, initialPost: nil)
+                } label: {
+                    Label("Open original post", systemImage: "doc.text")
+                }
+            } else if browserSourceURL != nil {
+                Button {
+                    showBrowser = true
+                } label: {
+                    Label("Open original post", systemImage: "doc.text")
+                }
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .tint(theme.primary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.paper)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.hairline)
+                .frame(height: 0.5)
+        }
     }
 
     var body: some View {
@@ -181,14 +335,21 @@ struct NoteDetailView: View {
                     .font(AppTypography.ui(.subheadline))
                     .foregroundStyle(theme.textSecondary)
             } else if note != nil {
-                NoteComposerView(
-                    postID: postID,
-                    selectedEntryID: $selectedEntryID,
-                    capturedAnchor: nil,
-                    showsNewEntry: false,
-                    theme: theme,
-                    onClose: nil
-                )
+                VStack(spacing: 0) {
+                    if canOpenInReader || browserSourceURL != nil {
+                        openPostAction
+                    }
+
+                    NoteComposerView(
+                        postID: postID,
+                        selectedEntryID: $selectedEntryID,
+                        capturedAnchor: nil,
+                        showsNewEntry: false,
+                        theme: theme,
+                        onClose: nil,
+                        onNoteDeleted: { dismiss() }
+                    )
+                }
             } else {
                 ContentUnavailableView(
                     "This note is no longer on this device",
@@ -216,7 +377,7 @@ struct NoteDetailView: View {
                     } label: {
                         Image(systemName: "trash")
                     }
-                    .accessibilityLabel("Delete note")
+                    .accessibilityLabel("Delete entire note")
                 }
             }
         }
@@ -232,12 +393,13 @@ struct NoteDetailView: View {
         .onDisappear {
             Task { await app.notes.flush() }
         }
-        .confirmationDialog(
-            "Delete this note?",
-            isPresented: $showDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete Note", role: .destructive) {
+        .fullScreenCover(isPresented: $showBrowser) {
+            if let url = browserSourceURL {
+                InAppBrowserView(url: url)
+            }
+        }
+        .alert("Delete entire note?", isPresented: $showDeleteConfirmation) {
+            Button("Delete", role: .destructive) {
                 Task { await deleteNote() }
             }
             Button("Cancel", role: .cancel) {}

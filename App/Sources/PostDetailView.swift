@@ -27,7 +27,7 @@ struct PostDetailView: View {
     @State private var notesSelectedEntryID: UUID?
     @State private var isOpeningNotes = false
     @State private var browserRequest: BrowserRequest?
-    @State private var focusBandTop: CGFloat = 140
+    @State private var focusLineController = ReaderFocusLineController()
     @State private var detailAlert: DetailAlert?
 
     var body: some View {
@@ -70,6 +70,7 @@ struct PostDetailView: View {
                         readerFontSize: app.settings.readerFontSize,
                         isDyslexiaEnabled: app.settings.dyslexiaMode,
                         readerLineSpacing: app.settings.readerLineSpacing,
+                        focusLineController: focusLineController,
                         vote: postVote,
                         voterSignedIn: app.isSignedIn,
                         isVoting: isVoting,
@@ -99,12 +100,12 @@ struct PostDetailView: View {
 
                     if app.settings.focusLineEnabled, pageIsReady {
                         FocusLineOverlay(
-                            bandTop: $focusBandTop,
-                            lineHeight: max(
-                                18,
-                                app.settings.readerFontSize * app.settings.readerLineSpacing
-                            ),
-                            theme: theme
+                            bandTop: focusLineController.bandTop,
+                            lineHeight: focusLineController.lineHeight,
+                            theme: theme,
+                            onStep: { delta in
+                                Task { await focusLineController.step(delta) }
+                            }
                         )
                     }
                 }
@@ -114,7 +115,16 @@ struct PostDetailView: View {
         .background(theme.page.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if document != nil {
-                audioBar
+                VStack(spacing: 0) {
+                    audioBar
+                    // On a post the mini player belongs between the Listen /
+                    // RSVP / Noise bar and the tab bar. RootView hides its
+                    // global accessory while this view is on screen.
+                    if app.narration.isActive {
+                        NarrationMiniPlayer { showNarration = true }
+                            .background(.bar)
+                    }
+                }
             }
         }
         .overlay {
@@ -216,12 +226,26 @@ struct PostDetailView: View {
             guard phase == .background else { return }
             Task { await app.notes.flush() }
         }
+        .onAppear {
+            app.isPostDetailVisible = true
+        }
+        .onChange(of: app.settings.focusLineEnabled) { _, enabled in
+            guard enabled else { return }
+            Task { await focusLineController.sync() }
+        }
         .onDisappear {
+            app.isPostDetailVisible = false
             Task { await app.notes.flush() }
             // A covered reader keeps its materialized page so dismissing the
-            // in-app browser returns to the same loaded article and scroll
-            // position. The page is removed again when the post itself pops.
-            if browserRequest == nil, let pageURL {
+            // in-app browser, narration, RSVP, comments or noise returns to
+            // the same loaded article and scroll position. The page is removed
+            // again when the post itself pops.
+            let isCovered = browserRequest != nil
+                || showNarration
+                || showRSVP
+                || showNoise
+                || showComments
+            if !isCovered, let pageURL {
                 Task { @MainActor in
                     do {
                         try await app.storage.removePage(at: pageURL)
@@ -264,7 +288,8 @@ struct PostDetailView: View {
         HStack(spacing: 0) {
             Button {
                 guard let document else { return }
-                app.noise.stop()
+                // Reading noise is an independent in-app player and may stay
+                // under the narration; the narration only ducks other audio.
                 app.narration.open(document: document, startPlaying: true)
                 showNarration = true
             } label: {
@@ -331,7 +356,10 @@ struct PostDetailView: View {
 
         Task {
             defer { isOpeningNotes = false }
-            let selected = await app.notes.openOrCreateNote(
+            // The edge pull is the create path: it always adds a fresh
+            // timestamped entry at this reading position instead of reopening
+            // the previously selected entry. Yellow marks use openNoteFromMark.
+            let selected = await app.notes.createEntryAtReadingAnchor(
                 postID: postID,
                 title: document.title,
                 sourceURL: document.sourceURL,

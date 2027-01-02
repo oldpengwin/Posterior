@@ -77,9 +77,8 @@ struct NoiseSheet: View {
 
             Section {
                 Button {
-                    if app.narration.isSpeaking {
-                        app.narration.pause()
-                    }
+                    // Reading noise is independent of narration; the shared
+                    // audio session keeps both alive.
                     app.noise.toggle()
                 } label: {
                     Label(
@@ -97,7 +96,7 @@ struct NoiseSheet: View {
                         .foregroundStyle(Color.lwError)
                 }
             } footer: {
-                Text("Noise continues while your phone is locked. It pauses narration while it plays.")
+                Text("Noise plays alongside narration and continues while your phone is locked.")
             }
             .listRowBackground(theme.paper)
         }

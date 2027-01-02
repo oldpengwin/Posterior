@@ -42,7 +42,9 @@ struct InAppBrowserView: View {
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                InAppBrowserWebView(url: url, model: model)
+                InAppBrowserWebView(url: url, model: model) {
+                    dismiss()
+                }
 
                 if model.isLoading {
                     ProgressView()
@@ -119,9 +121,10 @@ struct InAppBrowserView: View {
 private struct InAppBrowserWebView: UIViewRepresentable {
     let url: URL
     let model: InAppBrowserModel
+    let onSwipeBack: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(model: model)
+        Coordinator(model: model, onSwipeBack: onSwipeBack)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -134,7 +137,9 @@ private struct InAppBrowserWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        webView.allowsBackForwardNavigationGestures = true
+        // The left edge closes the browser back to the post. In-website
+        // history stays available from the bottom bar's back/forward buttons.
+        webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.keyboardDismissMode = .onDrag
         webView.accessibilityIdentifier = "inAppBrowserWebView"
         webView.accessibilityLabel = "Website"
@@ -143,12 +148,15 @@ private struct InAppBrowserWebView: UIViewRepresentable {
         context.coordinator.model.pageTitle = ""
         context.coordinator.model.isLoading = true
         context.coordinator.model.errorMessage = nil
+        context.coordinator.onSwipeBack = onSwipeBack
+        context.coordinator.installEdgeSwipe(on: webView)
         context.coordinator.load(url, in: webView)
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.model.webView = webView
+        context.coordinator.onSwipeBack = onSwipeBack
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
@@ -160,10 +168,30 @@ private struct InAppBrowserWebView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let model: InAppBrowserModel
+        var onSwipeBack: (() -> Void)?
         weak var webView: WKWebView?
 
-        init(model: InAppBrowserModel) {
+        init(model: InAppBrowserModel, onSwipeBack: (() -> Void)? = nil) {
             self.model = model
+            self.onSwipeBack = onSwipeBack
+        }
+
+        func installEdgeSwipe(on webView: WKWebView) {
+            let edgeSwipe = UIScreenEdgePanGestureRecognizer(
+                target: self,
+                action: #selector(handleEdgeSwipe(_:))
+            )
+            edgeSwipe.edges = .left
+            webView.addGestureRecognizer(edgeSwipe)
+        }
+
+        @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
+            guard gesture.state == .ended, let webView else { return }
+            let translation = gesture.translation(in: webView)
+            let velocity = gesture.velocity(in: webView)
+            let distanceThreshold = max(60, min(160, webView.bounds.width * 0.25))
+            guard translation.x > distanceThreshold || velocity.x > 600 else { return }
+            onSwipeBack?()
         }
 
         func load(_ url: URL, in webView: WKWebView) {

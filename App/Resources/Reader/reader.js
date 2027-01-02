@@ -373,6 +373,41 @@
     scheduleNoteRender();
   };
 
+  // The focus band is native; this reports the actual rendered text-line boxes
+  // (not a guessed font-size multiple) so Up/Down move to the next real line.
+  window.posteriorFocusLines = function () {
+    var body = document.querySelector(".post-body");
+    if (!body) { return []; }
+    var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        return node.textContent && node.textContent.trim().length
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+      }
+    });
+    var raw = [];
+    while (walker.nextNode()) {
+      var range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      var rects = range.getClientRects();
+      for (var i = 0; i < rects.length; i += 1) {
+        var rect = rects[i];
+        if (rect.width > 4 && rect.height > 4) {
+          raw.push({ top: rect.top, height: rect.height });
+        }
+      }
+    }
+    raw.sort(function (a, b) { return a.top - b.top; });
+    var lines = [];
+    for (var j = 0; j < raw.length; j += 1) {
+      var last = lines[lines.length - 1];
+      if (!last || Math.abs(last.top - raw[j].top) > 1) {
+        lines.push(raw[j]);
+      }
+    }
+    return lines;
+  };
+
   function boot() {
     renderMath(document.querySelector(".post-body"));
     renderMath(document.querySelector(".comments-body"));

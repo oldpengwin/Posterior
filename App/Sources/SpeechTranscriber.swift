@@ -44,7 +44,12 @@ final class SpeechTranscriber: NSObject {
     var isActive: Bool { phase.isActive }
 
     @ObservationIgnored private let recognizer: SFSpeechRecognizer?
-    @ObservationIgnored private let audioEngine = AVAudioEngine()
+    /// A segment always uses a brand-new engine, created only after the
+    /// recording session is active. An engine's input node caches the first
+    /// format it saw; reusing one across a playback-to-record rate change can
+    /// hand `installTap` a stale format and abort the process.
+    @ObservationIgnored private var audioEngine: AVAudioEngine?
+    @ObservationIgnored private var sessionActivatedBySpeech = false
     @ObservationIgnored private var recognitionTask: SFSpeechRecognitionTask?
     @ObservationIgnored private var bufferSink: SpeechBufferSink?
     @ObservationIgnored private var hasInstalledTap = false
@@ -55,6 +60,11 @@ final class SpeechTranscriber: NSObject {
     @ObservationIgnored private var partialText = ""
     @ObservationIgnored private var startGeneration = 0
     @ObservationIgnored private var recognitionGeneration = 0
+
+    /// Bounded wait for the hardware input rate to settle after the session
+    /// switch. In normal use the first check already matches.
+    private static let maximumFormatSettleAttempts = 10
+    private static let formatSettleDelay: TimeInterval = 0.025
 
     override init() {
         let current = SFSpeechRecognizer(locale: Locale.current)
@@ -83,14 +93,20 @@ final class SpeechTranscriber: NSObject {
         elapsedBeforeSegment = 0
 
         let speechAllowed = await requestSpeechAuthorization()
-        guard !Task.isCancelled, generation == startGeneration, phase == .starting else { return }
-        guard speechAllowed else {
+        guard !Task.isCancelled, generation == startGeneration, phase == .starting else {
+            resetAbandonedStart(generation: generation)
+            return
+        }
+        guard speechAllowed, SFSpeechRecognizer.authorizationStatus() == .authorized else {
             fail("Speech recognition is off for Posterior. Enable it in Settings to transcribe notes.")
             return
         }
 
         let microphoneAllowed = await requestMicrophoneAuthorization()
-        guard !Task.isCancelled, generation == startGeneration, phase == .starting else { return }
+        guard !Task.isCancelled, generation == startGeneration, phase == .starting else {
+            resetAbandonedStart(generation: generation)
+            return
+        }
         guard microphoneAllowed else {
             fail("Microphone access is off for Posterior. Enable it in Settings to transcribe notes.")
             return
@@ -100,15 +116,18 @@ final class SpeechTranscriber: NSObject {
             fail("Speech recognition isn’t available on this device right now.")
             return
         }
-        guard generation == startGeneration, phase == .starting else { return }
+        guard generation == startGeneration, phase == .starting else {
+            resetAbandonedStart(generation: generation)
+            return
+        }
 
         onWillStartAudio?()
+        guard generation == startGeneration, phase == .starting else { return }
         do {
             try beginAudioSegment(using: recognizer)
             phase = .recording
             startTimer()
         } catch {
-            stopAudioSegment()
             #if DEBUG
             OpenLog.stage("speech.start.failed \(error)")
             #endif
@@ -125,10 +144,13 @@ final class SpeechTranscriber: NSObject {
     }
 
     func resume() {
-        guard phase == .paused, let recognizer, recognizer.isAvailable else {
-            if phase == .paused {
-                errorMessage = "Speech recognition isn’t available on this device right now."
-            }
+        guard phase == .paused else { return }
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            errorMessage = "Speech recognition is off for Posterior. Enable it in Settings to transcribe notes."
+            return
+        }
+        guard let recognizer, recognizer.isAvailable else {
+            errorMessage = "Speech recognition isn’t available on this device right now."
             return
         }
         errorMessage = nil
@@ -138,11 +160,10 @@ final class SpeechTranscriber: NSObject {
             phase = .recording
             startTimer()
         } catch {
-            stopAudioSegment()
             #if DEBUG
             OpenLog.stage("speech.resume.failed \(error)")
             #endif
-            errorMessage = "The microphone couldn’t start. Your text is kept; tap End to add it or try again."
+            failPreserving("The microphone couldn’t start. Your text is kept; tap End to add it or try again.")
         }
     }
 
@@ -185,24 +206,48 @@ final class SpeechTranscriber: NSObject {
     }
 
     private func fail(_ message: String) {
-        phase = .idle
-        errorMessage = message
+        stopAudioSegment()
         timerTask?.cancel()
         timerTask = nil
+        phase = .idle
+        errorMessage = message
+    }
+
+    /// Stops the audio segment but keeps the paused transcript the user can
+    /// still commit with End.
+    private func failPreserving(_ message: String) {
+        stopAudioSegment()
+        timerTask?.cancel()
+        timerTask = nil
+        phase = .paused
+        errorMessage = message
+    }
+
+    /// A cancelled or discarded start leaves `.starting` behind only when the
+    /// generation still belongs to this task. A newer start or discard already
+    /// owns the state in that case.
+    private func resetAbandonedStart(generation: Int) {
+        guard generation == startGeneration, phase == .starting else { return }
+        phase = .idle
+        errorMessage = nil
     }
 
     private func beginAudioSegment(using recognizer: SFSpeechRecognizer) throws {
+        // A previous segment may have failed between starting and being torn
+        // down. Clear any leftover engine, tap, task and session first so the
+        // new segment owns exactly one of each.
+        stopAudioSegment()
         let session = AVAudioSession.sharedInstance()
         // Narration may have left its paused playback session active. Release
         // our app's session before taking it over for recording; nothing is
         // resumed automatically when recording ends.
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        sessionActivatedBySpeech = false
         try session.setCategory(.record, mode: .measurement, options: [])
         try session.setActive(true)
+        sessionActivatedBySpeech = true
 
-        let input = audioEngine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
+        guard session.isInputAvailable else {
             throw SpeechTranscriberError.noAudioInput
         }
 
@@ -236,40 +281,89 @@ final class SpeechTranscriber: NSObject {
             }
         }
 
+        let segment = try makeReadyEngine(session: session)
+        let engine = segment.engine
+        audioEngine = engine
+        let input = engine.inputNode
         if hasInstalledTap {
             input.removeTap(onBus: 0)
             hasInstalledTap = false
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        // Use the exact format that was validated against the input node's
+        // hardware format moments ago.
+        input.installTap(onBus: 0, bufferSize: 1024, format: segment.format) { buffer, _ in
             sink.append(buffer)
         }
         hasInstalledTap = true
-        audioEngine.prepare()
-        try audioEngine.start()
+        engine.prepare()
+        try engine.start()
+    }
+
+    /// A fresh engine is created only after the recording session is active,
+    /// then it waits (bounded) for the input node's format to agree with the
+    /// session rate and the tap format. Creating an engine before a playback to
+    /// record rate switch caches a stale format; installing a tap with that
+    /// format raises an uncatchable NSException. A permanently unusual route is
+    /// allowed through only when its hardware and tap formats already agree.
+    private func makeReadyEngine(
+        session: AVAudioSession
+    ) throws -> (engine: AVAudioEngine, format: AVAudioFormat) {
+        for attempt in 0..<Self.maximumFormatSettleAttempts {
+            guard session.isInputAvailable else {
+                throw SpeechTranscriberError.noAudioInput
+            }
+            let engine = AVAudioEngine()
+            let input = engine.inputNode
+            let hardware = input.inputFormat(forBus: 0)
+            let tap = input.outputFormat(forBus: 0)
+            let formatsAreTappable = hardware.sampleRate > 0
+                && hardware.channelCount > 0
+                && tap.sampleRate > 0
+                && tap.channelCount > 0
+                && abs(hardware.sampleRate - tap.sampleRate) <= 1
+                && hardware.channelCount == tap.channelCount
+            let sessionRateMatches = abs(hardware.sampleRate - session.sampleRate) <= 1
+
+            if formatsAreTappable,
+               sessionRateMatches || attempt == Self.maximumFormatSettleAttempts - 1 {
+                return (engine, tap)
+            }
+            engine.stop()
+            if attempt < Self.maximumFormatSettleAttempts - 1 {
+                Thread.sleep(forTimeInterval: Self.formatSettleDelay)
+            }
+        }
+        throw SpeechTranscriberError.noAudioInput
     }
 
     private func stopAudioSegment() {
         recognitionGeneration += 1
-        if audioEngine.isRunning {
-            audioEngine.stop()
+        if let engine = audioEngine {
+            if engine.isRunning {
+                engine.stop()
+            }
+            if hasInstalledTap {
+                engine.inputNode.removeTap(onBus: 0)
+            }
+            audioEngine = nil
         }
-        if hasInstalledTap {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            hasInstalledTap = false
-        }
+        hasInstalledTap = false
         bufferSink?.request.endAudio()
         bufferSink = nil
         recognitionTask?.cancel()
         recognitionTask = nil
-        do {
-            try AVAudioSession.sharedInstance().setActive(
-                false,
-                options: .notifyOthersOnDeactivation
-            )
-        } catch {
-            #if DEBUG
-            OpenLog.stage("speech.session.release.failed \(error)")
-            #endif
+        if sessionActivatedBySpeech {
+            do {
+                try AVAudioSession.sharedInstance().setActive(
+                    false,
+                    options: .notifyOthersOnDeactivation
+                )
+            } catch {
+                #if DEBUG
+                OpenLog.stage("speech.session.release.failed \(error)")
+                #endif
+            }
+            sessionActivatedBySpeech = false
         }
     }
 

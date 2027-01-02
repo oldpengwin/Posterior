@@ -163,6 +163,17 @@ public struct PostNote: Codable, Hashable, Identifiable, Sendable {
         return true
     }
 
+    /// Removes exactly one entry and leaves every other entry untouched. The
+    /// note stays valid when the last entry goes; the NotesStore decides whether
+    /// an empty note should remain on disk.
+    @discardableResult
+    public mutating func removeEntry(id: UUID, at date: Date) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        entries.remove(at: index)
+        updatedAt = date
+        return true
+    }
+
     /// Adds a raw transcript to one entry. The transcript itself is never
     /// trimmed, rewritten, or punctuation-normalised; only a separating newline
     /// is inserted when the entry already has text.
@@ -358,7 +369,12 @@ public enum PostNoteMarkdown {
 /// only added to a filename when two posts would otherwise collide.
 public enum PostNoteNaming {
     public static let directoryName = "Notes"
-    public static let prefix = "notes: "
+    /// Obsidian refuses a colon in a filename, so new note files use the
+    /// `note - <title>.md` form.
+    public static let prefix = "note - "
+    /// Releases before this one wrote `notes: <title>.md`. Those files are still
+    /// loaded and are migrated to the new name on their next save.
+    public static let legacyPrefix = "notes: "
     public static let fileExtension = "md"
     private static let maximumTitleBytes = 160
 
@@ -454,10 +470,14 @@ public enum PostNoteNaming {
         return value
     }
 
+    public static func isLegacyFileName(_ name: String) -> Bool {
+        name.hasPrefix(legacyPrefix) && name.hasSuffix(".\(fileExtension)")
+    }
+
     public static func isSafeFileName(_ name: String) -> Bool {
         guard !name.isEmpty,
               !name.hasPrefix("."),
-              name.hasPrefix(prefix),
+              name.hasPrefix(prefix) || name.hasPrefix(legacyPrefix),
               name.hasSuffix(".\(fileExtension)"),
               !name.contains("/"),
               !name.contains("\\"),

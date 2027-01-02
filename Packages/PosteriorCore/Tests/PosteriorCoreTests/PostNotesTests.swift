@@ -130,6 +130,36 @@ final class PostNotesTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix(rawTranscript))
     }
 
+    func testRemovingOneEntryKeepsEveryOtherEntryAndCanLeaveAValidEmptyNote() throws {
+        let start = Date(timeIntervalSince1970: 1_767_300_000)
+        var note = PostNote(
+            postID: "post-remove",
+            title: "Remove",
+            sourceURL: nil,
+            forumName: "LessWrong",
+            createdAt: start,
+            updatedAt: start
+        )
+        let first = note.addEntry(anchor: anchor(1, 0), text: "first", at: start)
+        let second = note.addEntry(anchor: anchor(3, 0), text: "second", at: start.addingTimeInterval(1))
+        let third = note.addEntry(anchor: anchor(5, 0), text: "third", at: start.addingTimeInterval(2))
+
+        XCTAssertTrue(note.removeEntry(id: second.id, at: start.addingTimeInterval(10)))
+        XCTAssertEqual(note.entries.map(\.id), [first.id, third.id])
+        XCTAssertEqual(note.entry(withID: first.id)?.text, "first")
+        XCTAssertEqual(note.entry(withID: third.id)?.text, "third")
+        XCTAssertEqual(note.updatedAt, start.addingTimeInterval(10))
+
+        XCTAssertFalse(note.removeEntry(id: second.id, at: start.addingTimeInterval(11)))
+        XCTAssertTrue(note.removeEntry(id: first.id, at: start.addingTimeInterval(12)))
+        XCTAssertTrue(note.removeEntry(id: third.id, at: start.addingTimeInterval(13)))
+        XCTAssertTrue(note.entries.isEmpty)
+
+        let decoded = try PostNoteMarkdown.decode(PostNoteMarkdown.encode(note))
+        XCTAssertTrue(decoded.entries.isEmpty)
+        XCTAssertEqual(decoded.postID, "post-remove")
+    }
+
     func testMarkdownRoundTripPreservesHostileAndUnicodeText() throws {
         let start = Date(timeIntervalSince1970: 1_767_300_000)
         let markerLikeText = "Before the marker.\n<!-- posterior-note-data:v1\nAAAA\n-->\nمرحبا بالعالم 世界 \u{7}After."
@@ -216,11 +246,27 @@ final class PostNotesTests: XCTestCase {
         XCTAssertFalse(sanitized.contains(":"))
         XCTAssertFalse(sanitized.contains("\n"))
         XCTAssertFalse(sanitized.contains("\u{0}"))
-        XCTAssertTrue(fileName.hasPrefix("notes: "))
+        XCTAssertTrue(fileName.hasPrefix("note - "))
         XCTAssertTrue(fileName.hasSuffix(".md"))
         XCTAssertTrue(PostNoteNaming.isSafeFileName(fileName))
         XCTAssertEqual(PostNoteNaming.sanitizedTitle(".."), "Untitled")
         XCTAssertEqual(PostNoteNaming.sanitizedTitle("   "), "Untitled")
+    }
+
+    func testNewFilenamesUseTheNoteDashFormAndLegacyNamesStillLoad() {
+        let title = "Why: a note"
+        XCTAssertEqual(PostNoteNaming.sanitizedTitle(title), "Why a note")
+        XCTAssertEqual(PostNoteNaming.fileName(title: title), "note - Why a note.md")
+        XCTAssertFalse(PostNoteNaming.isLegacyFileName("note - Why a note.md"))
+
+        let legacy = "notes: Why a note.md"
+        XCTAssertTrue(PostNoteNaming.isSafeFileName(legacy))
+        XCTAssertTrue(PostNoteNaming.isLegacyFileName(legacy))
+        XCTAssertTrue(PostNoteNaming.isSafeFileName("note - Why a note.md"))
+
+        XCTAssertFalse(PostNoteNaming.isSafeFileName("notes: ../notes.md"))
+        XCTAssertFalse(PostNoteNaming.isSafeFileName("Why a note.md"))
+        XCTAssertFalse(PostNoteNaming.isSafeFileName("note - Why a note.txt"))
     }
 
     func testNewerThanAPFSUnicode9ScalarsAreRemovedFromTheFilename() {
@@ -244,10 +290,14 @@ final class PostNotesTests: XCTestCase {
             postID: "../post id/one",
             collisionIndex: 1
         )
+        XCTAssertEqual(base, "note - Same title.md")
         XCTAssertNotEqual(base, collided)
+        XCTAssertTrue(collided.hasPrefix("note - Same title ["))
         XCTAssertTrue(collided.contains("[postid"))
         XCTAssertFalse(collided.contains("/"))
         XCTAssertTrue(PostNoteNaming.isSafeFileName(collided))
+        XCTAssertTrue(PostNoteNaming.isSafeFileName("notes: Same title [postid].md"))
+        XCTAssertTrue(PostNoteNaming.isLegacyFileName("notes: Same title [postid].md"))
     }
 
     func testAnchorRejectsInvalidValues() {

@@ -25,12 +25,14 @@ struct RootView: View {
     @ViewBuilder
     private var tabsWithAccessory: some View {
         if #available(iOS 26.1, *) {
-            tabs.tabViewBottomAccessory(isEnabled: app.narration.isActive) {
+            tabs.tabViewBottomAccessory(
+                isEnabled: app.narration.isActive && !app.isPostDetailVisible
+            ) {
                 NarrationMiniPlayer { showNarration = true }
             }
         } else {
             tabs.safeAreaInset(edge: .bottom, spacing: 0) {
-                if app.narration.isActive {
+                if app.narration.isActive && !app.isPostDetailVisible {
                     NarrationMiniPlayer { showNarration = true }
                         .background(.bar)
                 }

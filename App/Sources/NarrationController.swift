@@ -20,6 +20,132 @@ enum ListeningMode: String, CaseIterable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// Owns the process-wide `AVAudioSession` for the two independent in-app
+/// players: narration and reading noise.
+///
+/// Both players share one session, and `AVAudioSession` has exactly one
+/// category/mode/options configuration. Two rules follow:
+///
+/// 1. Only this coordinator may call `setActive(false)`, and only when neither
+///    owner is alive. The old code deactivated the session when narration
+///    finished, opened another post, or even when the noise type was changed,
+///    which cut off the other player.
+/// 2. The category is never reconfigured while the noise loop is live. The
+///    session is configured as narration's ducking voice session whenever
+///    either owner is active, so joining the two players never needs a
+///    mid-playback category change. The only exception is the moment noise
+///    starts, before its player exists, when a paused narration's released
+///    ducking is restored for the new noise owner.
+///
+/// The consequence is deliberate: Apple Music is ducked while reading noise
+/// runs (noise shares narration's session), and pausing narration with noise
+/// playing keeps the duck until the noise ends. That keeps the user's noise
+/// alive instead of trading its playback for a category change.
+@MainActor
+enum AppAudioSessionCoordinator {
+    private enum Configuration: Equatable {
+        case idle
+        case narration(ducking: Bool)
+    }
+
+    private static var narrationOwned = false
+    private static var noiseOwned = false
+    private static var narrationDucksOthers = false
+    private static var appliedConfiguration: Configuration = .idle
+
+    /// Narration is starting or resuming. `.duckOthers` is the existing
+    /// behaviour: Apple Music keeps playing at a lower level under the voice.
+    @discardableResult
+    static func narrationDidStart() -> Bool {
+        narrationOwned = true
+        narrationDucksOthers = true
+        return apply()
+    }
+
+    /// Narration is paused for the user (or an interruption). Release the duck
+    /// when no live player needs the session; while noise is playing the duck
+    /// stays so the shared configuration never changes underneath it.
+    static func narrationDidPause() {
+        guard narrationOwned else { return }
+        narrationDucksOthers = false
+        _ = apply()
+    }
+
+    /// Narration is finished, stopped, or replaced by another article. Reading
+    /// noise, if the user owns it, keeps the session alive.
+    static func narrationDidStop() {
+        guard narrationOwned else { return }
+        narrationOwned = false
+        narrationDucksOthers = false
+        _ = apply()
+    }
+
+    @discardableResult
+    static func noiseDidStart() -> Bool {
+        noiseOwned = true
+        return apply(allowingCategoryChange: true)
+    }
+
+    /// The noise loop ended (user stop, type change failure, timer expiry).
+    /// Narration, if still playing, keeps the session alive.
+    static func noiseDidStop() {
+        guard noiseOwned else { return }
+        noiseOwned = false
+        _ = apply()
+    }
+
+    private static func desiredConfiguration() -> Configuration {
+        if narrationOwned {
+            return .narration(ducking: narrationDucksOthers || noiseOwned)
+        }
+        if noiseOwned {
+            // Noise runs in the same voice/duck configuration narration uses,
+            // so a narrator joining later never forces a category change while
+            // the noise player is live.
+            return .narration(ducking: true)
+        }
+        return .idle
+    }
+
+    /// Applies the configuration and reactivates a system-deactivated session
+    /// (for example after an interruption) on resume. Category changes are
+    /// skipped when the configuration is already in force, and while a live
+    /// noise loop owns the session (except at the moment it is being started,
+    /// before its player exists).
+    @discardableResult
+    private static func apply(allowingCategoryChange: Bool = false) -> Bool {
+        let desired = desiredConfiguration()
+        let session = AVAudioSession.sharedInstance()
+        do {
+            if desired != appliedConfiguration {
+                if noiseOwned, !allowingCategoryChange {
+                    return true
+                }
+                switch desired {
+                case .idle:
+                    try session.setActive(false, options: .notifyOthersOnDeactivation)
+                case .narration(let ducking):
+                    let options: AVAudioSession.CategoryOptions = ducking
+                        ? [.duckOthers]
+                        : [.mixWithOthers]
+                    try session.setCategory(
+                        .playback,
+                        mode: .spokenAudio,
+                        options: options
+                    )
+                    try session.setActive(true)
+                }
+                appliedConfiguration = desired
+            } else if desired != .idle {
+                try session.setActive(true)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class NarrationController: NSObject, AVAudioPlayerDelegate {
@@ -71,6 +197,11 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var timeline: NarrationTimeline?
     @ObservationIgnored private var currentChunkIndex = 0
     @ObservationIgnored private var currentPositionInChunk: TimeInterval = 0
+    /// While the user holds the duration bar, `currentTime` represents this
+    /// target instead of the paused player's position. Background renders can
+    /// rebuild the timeline during a drag; they must keep the preview, not
+    /// snap back to where the audio was paused.
+    @ObservationIgnored private var previewTime: TimeInterval?
     @ObservationIgnored private var wantsPlayback = false
     @ObservationIgnored private var pendingResume: PendingResume?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
@@ -94,6 +225,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         super.init()
         setupRemoteCommands()
         observeInterruptions()
+        ensureProgressTicker()
     }
 
     var currentSentenceText: String? {
@@ -122,6 +254,20 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     /// toward a play intent counts as playing so the user can cancel it.
     var isPlaying: Bool {
         isSpeaking || (isBuffering && !isPaused)
+    }
+
+    /// Playback was asked for and has not been cancelled by the user. This is
+    /// true while the first chunk is still being synthesized, which is why the
+    /// scrubber restores playback after a drag even when no sound is audible yet.
+    var intendsToPlay: Bool {
+        wantsPlayback
+    }
+
+    /// The duration bar is usable as soon as there is a timeline. Preparation
+    /// and chunk synthesis are not reasons to lock the bar: the controller
+    /// supports seeking to an estimated chunk and starting it when it renders.
+    var canScrub: Bool {
+        script != nil && totalDuration > 0
     }
 
     var nextSentenceText: String? {
@@ -221,6 +367,11 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     func play() {
+        // A press from the mini-player, lock screen, or a scrub interruption
+        // commits the paused audio position, never a stale drag preview.
+        if previewTime != nil {
+            cancelPreview()
+        }
         guard let plan, !plan.chunks.isEmpty else {
             if script == nil {
                 errorMessage = "This article is not ready yet."
@@ -277,7 +428,6 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         }
         isSpeaking = false
         isPaused = true
-        stopProgressTask()
         if isPreparing {
             updateNowPlaying()
             return
@@ -331,8 +481,9 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     func seek(seconds: TimeInterval) {
+        previewTime = nil
         guard let plan, !plan.chunks.isEmpty, totalDuration > 0 else { return }
-        let target = min(max(seconds, 0), totalDuration)
+        let target = NarrationTimeline.clampedScrubTime(seconds, duration: totalDuration)
         if target >= totalDuration - 0.05 {
             wantsPlayback = false
             finishPlayback()
@@ -344,13 +495,37 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     /// Updates the visible sentence and word while the scrubber is dragged,
-    /// without moving the audio until the drag ends.
+    /// without moving the audio until the drag ends. The preview is stored
+    /// separately from the paused chunk position so a timeline rebuild during
+    /// the drag cannot snap the visible position back to the audio.
     func preview(at seconds: TimeInterval) {
         guard totalDuration > 0 else { return }
-        let target = min(max(seconds, 0), totalDuration)
+        let target = NarrationTimeline.clampedScrubTime(seconds, duration: totalDuration)
+        previewTime = target
         currentTime = target
-        progress = target / totalDuration
+        progress = totalDuration > 0 ? min(max(target / totalDuration, 0), 1) : 0
         updateTimeline(at: target)
+    }
+
+    /// Dismisses a scrub preview without seeking and returns the visible
+    /// position to the audio player. Used when a touch turns out to be a
+    /// chapter tap or the scrub gesture is cancelled.
+    func cancelPreview() {
+        guard previewTime != nil else { return }
+        previewTime = nil
+        capturePositionFromPlayer()
+        refreshCurrentTimeFromChunk()
+        updateTimeline(at: currentTime)
+        updateNowPlaying()
+    }
+
+    /// The compact caption window for a scrub target. The lookup uses the same
+    /// real chapters and sentence timing the Now Playing view uses; an article
+    /// without real headings returns no section marks.
+    func scrubPreview(at seconds: TimeInterval) -> NarrationScrubPreview? {
+        guard let script, let timeline, totalDuration > 0 else { return nil }
+        let target = NarrationTimeline.clampedScrubTime(seconds, duration: totalDuration)
+        return timeline.scrubPreview(at: target, script: script, chapters: chapters)
     }
 
     /// Jump to a chapter and play from its heading. The chunk may still be
@@ -405,6 +580,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             || abs(activeSpeed - speed) > 0.0001
             || abs(activePitch - pitch) > 0.0001 else { return }
 
+        previewTime = nil
         capturePositionFromPlayer()
         refreshCurrentTimeFromChunk()
         updateTimeline(at: currentTime)
@@ -418,7 +594,6 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         renderingChunkIndex = nil
         renderEpoch += 1
         stopCurrentPlayer()
-        stopProgressTask()
         deleteRenderedChunks()
         failedChunks.removeAll()
         pendingResume = nil
@@ -524,17 +699,27 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             max(currentPositionInChunk, 0),
             max(chunkDuration(for: currentChunkIndex), 0)
         )
-        currentTime = min(
-            max(next.chunkStart(at: currentChunkIndex) + currentPositionInChunk, 0),
-            totalDuration
-        )
+        if let previewTime {
+            // A lookahead chunk finishing during a drag must not move the
+            // visible position back to the paused audio.
+            currentTime = NarrationTimeline.clampedScrubTime(previewTime, duration: totalDuration)
+        } else {
+            currentTime = min(
+                max(next.chunkStart(at: currentChunkIndex) + currentPositionInChunk, 0),
+                totalDuration
+            )
+        }
         progress = totalDuration > 0 ? min(max(currentTime / totalDuration, 0), 1) : 0
         updateTimeline(at: currentTime)
     }
 
     private func refreshCurrentTimeFromChunk() {
-        let start = timeline?.chunkStart(at: currentChunkIndex) ?? 0
-        currentTime = min(max(start + currentPositionInChunk, 0), totalDuration)
+        if let previewTime {
+            currentTime = NarrationTimeline.clampedScrubTime(previewTime, duration: totalDuration)
+        } else {
+            let start = timeline?.chunkStart(at: currentChunkIndex) ?? 0
+            currentTime = min(max(start + currentPositionInChunk, 0), totalDuration)
+        }
         progress = totalDuration > 0 ? min(max(currentTime / totalDuration, 0), 1) : 0
     }
 
@@ -793,7 +978,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         isPaused = false
         isFinished = false
         isBuffering = false
-        startProgressTask()
+        ensureProgressTicker()
         updateNowPlaying()
         return true
     }
@@ -823,7 +1008,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
 
     private func resetToStart() {
         stopCurrentPlayer()
-        stopProgressTask()
+        previewTime = nil
         isSpeaking = false
         isBuffering = false
         isFinished = false
@@ -846,6 +1031,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
 
     private func seek(toChunk index: Int, offset: TimeInterval, play: Bool? = nil) {
         guard let plan, plan.chunks.indices.contains(index) else { return }
+        previewTime = nil
         if let play {
             wantsPlayback = play
         }
@@ -863,7 +1049,6 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         }
 
         stopCurrentPlayer()
-        stopProgressTask()
         isSpeaking = false
         isFinished = false
         isBuffering = false
@@ -915,7 +1100,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
 
     private func finishPlayback() {
         audioPlayer?.stop()
-        stopProgressTask()
+        previewTime = nil
         if let last = chunks.indices.last {
             currentChunkIndex = last
             currentPositionInChunk = chunkDuration(for: last)
@@ -942,7 +1127,6 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         renderingChunkIndex = nil
         renderEpoch += 1
         stopCurrentPlayer()
-        stopProgressTask()
         deleteRenderedChunks()
         failedChunks.removeAll()
         chunkEstimates.removeAll()
@@ -953,6 +1137,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         readTimeMinutes = nil
         timeline = nil
         pendingResume = nil
+        previewTime = nil
         wantsPlayback = false
         isPreparing = false
         isSpeaking = false
@@ -999,64 +1184,62 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     private func refreshFromPlayer() {
-        guard let audioPlayer, playerChunkIndex == currentChunkIndex else { return }
+        // Only sample the player that is actually speaking. Sampling a paused
+        // or finished player would overwrite the position the user just left,
+        // and a drag preview owns the visible position until it is committed.
+        guard isSpeaking, previewTime == nil,
+              let audioPlayer, playerChunkIndex == currentChunkIndex else { return }
         currentPositionInChunk = min(max(audioPlayer.currentTime, 0), max(audioPlayer.duration, 0))
         refreshCurrentTimeFromChunk()
         updateTimeline(at: currentTime)
     }
 
-    private func startProgressTask() {
-        stopProgressTask()
+    /// One long-lived sampler instead of a task that every chunk transition had
+    /// to start again. A missed start used to leave the duration bar frozen
+    /// while audio kept playing; keeping the ticker alive removes that failure
+    /// mode. It samples at 10 Hz only while a player is speaking and idles at
+    /// 4 Hz otherwise.
+    private func ensureProgressTicker() {
+        guard progressTask == nil else { return }
         progressTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
+                let interval = (self?.isSpeaking ?? false) ? 100 : 250
+                try? await Task.sleep(for: .milliseconds(interval))
                 guard let self, !Task.isCancelled else { break }
                 self.refreshFromPlayer()
             }
         }
     }
 
-    private func stopProgressTask() {
-        progressTask?.cancel()
-        progressTask = nil
-    }
-
     // MARK: - Audio session
 
     private func activateSession() -> Bool {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try session.setActive(true)
-            isSessionActive = true
-            return true
-        } catch {
+        guard AppAudioSessionCoordinator.narrationDidStart() else {
+            if !isSessionActive {
+                // Do not leave a failed first activation owning the shared
+                // session; the next attempt must be free to configure it.
+                AppAudioSessionCoordinator.narrationDidStop()
+            }
             errorMessage = "Narration could not start audio playback."
             return false
         }
+        isSessionActive = true
+        return true
     }
 
+    /// Releases narration's claim on the shared session. Reading noise is an
+    /// independent owner, so the coordinator keeps the session alive for it
+    /// instead of cutting the noise off when narration ends.
     private func deactivateSession() {
-        do {
-            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        } catch {
-            // The system can refuse deactivation while another route is settling;
-            // playback has already stopped, so this is not a user-facing failure.
-        }
+        AppAudioSessionCoordinator.narrationDidStop()
         isSessionActive = false
     }
 
+    /// A real pause releases Apple Music ducking. A buffering gap toward an
+    /// intended play keeps ducking so the music does not swell between chunks.
     private func releaseDuckingWhilePaused() {
-        guard isSessionActive else { return }
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
-            try session.setActive(true)
-            isSessionActive = true
-        } catch {
-            // The paused audio is still controlled by Now Playing; a failed
-            // category change must not stop the user from resuming.
-        }
+        guard isSessionActive, !wantsPlayback else { return }
+        AppAudioSessionCoordinator.narrationDidPause()
     }
 
     private func observeInterruptions() {
@@ -1211,7 +1394,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         audioPlayer?.stop()
         audioPlayer = nil
         playerChunkIndex = nil
-        stopProgressTask()
+        previewTime = nil
         if let rendered = renderedChunks.removeValue(forKey: index) {
             try? FileManager.default.removeItem(at: rendered.fileURL)
         }
@@ -1247,7 +1430,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         audioPlayer?.stop()
         audioPlayer = nil
         playerChunkIndex = nil
-        stopProgressTask()
+        previewTime = nil
         isSpeaking = false
         pendingResume = nil
         currentChunkIndex = next

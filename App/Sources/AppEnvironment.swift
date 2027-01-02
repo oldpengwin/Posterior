@@ -22,6 +22,7 @@ final class AppEnvironment {
     var isRestoringSession = true
     var isSigningIn = false
     var isSwitchingForum = false
+    var isPostDetailVisible = false
     var authError: String?
     @ObservationIgnored private var pendingForum: Forum?
     var signOutNotice: String?

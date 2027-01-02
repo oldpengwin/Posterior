@@ -7,6 +7,18 @@ struct NotesDrawerContext: Identifiable {
     let capturedAnchor: PostNoteAnchor
 }
 
+private enum NoteDeletionAlert: Identifiable {
+    case entry(PostNoteEntry)
+    case entireNote
+
+    var id: String {
+        switch self {
+        case .entry(let entry): return "entry-\(entry.id.uuidString)"
+        case .entireNote: return "entire-note"
+        }
+    }
+}
+
 struct NotesDrawerOverlay: View {
     let context: NotesDrawerContext
     @Binding var selectedEntryID: UUID?
@@ -34,7 +46,8 @@ struct NotesDrawerOverlay: View {
                     showsNewEntry: true,
                     closeRequest: closeRequest,
                     theme: theme,
-                    onClose: onClose
+                    onClose: onClose,
+                    onNoteDeleted: onClose
                 )
                 .frame(width: panelWidth)
                 .frame(maxHeight: .infinity)
@@ -63,11 +76,13 @@ struct NoteComposerView: View {
     var closeRequest: Int = 0
     let theme: ForumTheme
     var onClose: (() -> Void)? = nil
+    var onNoteDeleted: (() -> Void)? = nil
 
     @State private var transcriber = SpeechTranscriber()
     @State private var transcriptionStartTask: Task<Void, Never>?
     @State private var isRequestingTranscription = false
     @State private var localError: String?
+    @State private var activeDeletionAlert: NoteDeletionAlert?
     @FocusState private var editorFocused: Bool
 
     private var note: PostNote? {
@@ -164,13 +179,48 @@ struct NoteComposerView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase != .active else { return }
-            if transcriber.phase == .recording {
+            // A permission sheet can make the app inactive while the start is
+            // waiting; only leaving the foreground should abandon that start.
+            if phase == .background,
+               (transcriber.phase == .starting || isRequestingTranscription) {
+                transcriptionStartTask?.cancel()
+                transcriptionStartTask = nil
+                isRequestingTranscription = false
+                transcriber.discard()
+            } else if transcriber.phase == .recording {
                 transcriber.pause()
             }
             Task { await app.notes.flush() }
         }
         .onDisappear {
             finishBeforeLeaving()
+        }
+        .alert(item: $activeDeletionAlert) { alert in
+            switch alert {
+            case .entry(let entry):
+                let isOnlyEntry = entries.count == 1
+                return Alert(
+                    title: Text("Delete this entry?"),
+                    message: Text(
+                        isOnlyEntry
+                            ? "This is the only entry, so the whole note and its marks will be removed. This can’t be undone."
+                            : "Only this entry will be removed. The other entries stay."
+                    ),
+                    primaryButton: .destructive(Text("Delete")) {
+                        Task { await deleteEntry(entry) }
+                    },
+                    secondaryButton: .cancel()
+                )
+            case .entireNote:
+                return Alert(
+                    title: Text("Delete entire note?"),
+                    message: Text("The Markdown file and all of its marks on the post will be removed. This can’t be undone."),
+                    primaryButton: .destructive(Text("Delete")) {
+                        Task { await deleteEntireNote() }
+                    },
+                    secondaryButton: .cancel()
+                )
+            }
         }
     }
 
@@ -207,6 +257,15 @@ struct NoteComposerView: View {
             }
 
             if onClose != nil {
+                Button(role: .destructive) {
+                    activeDeletionAlert = .entireNote
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .foregroundStyle(Color.lwError)
+                .disabled(transcriber.isActive || isRequestingTranscription)
+                .accessibilityLabel("Delete entire note")
+
                 Button("Done") {
                     close()
                 }
@@ -227,6 +286,18 @@ struct NoteComposerView: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 5) {
+            if onClose != nil {
+                Button {
+                    close()
+                } label: {
+                    Label("Back to post", systemImage: "chevron.left")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(theme.primary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to the original post")
+            }
+
             Text(note?.displayTitle ?? "Post note")
                 .font(.lwSerif(.title3, weight: .semibold))
                 .foregroundStyle(theme.textPrimary)
@@ -384,35 +455,54 @@ struct NoteComposerView: View {
             return text.isEmpty ? "Empty entry" : text
         }()
 
-        return Button {
-            select(entry)
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Entry \(index + 1) · \(entry.createdAt.formatted(date: .omitted, time: .shortened))")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
-                Text(preview)
+        return HStack(spacing: 0) {
+            Button {
+                select(entry)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Entry \(index + 1) · \(entry.createdAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                    Text(preview)
+                        .font(.caption)
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(width: 144, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(transcriber.isActive || isRequestingTranscription)
+            .accessibilityLabel("Entry \(index + 1), \(entry.createdAt.formatted(date: .abbreviated, time: .shortened))")
+            .accessibilityAddTraits(isSelected ? .isSelected : AccessibilityTraits())
+
+            Button(role: .destructive) {
+                activeDeletionAlert = .entry(entry)
+            } label: {
+                Image(systemName: "trash")
                     .font(.caption)
-                    .foregroundStyle(theme.textPrimary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(width: 158, alignment: .leading)
-            .background(entryChipFill(isSelected: isSelected), in: RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(
-                        isSelected ? theme.primary.opacity(0.65) : theme.hairline,
-                        lineWidth: isSelected ? 1.2 : 0.7
-                    )
-            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.lwError)
+            .disabled(transcriber.isActive || isRequestingTranscription)
+            .accessibilityLabel("Delete entry \(index + 1)")
+            .accessibilityHint("Deletes only this entry.")
         }
-        .buttonStyle(.plain)
-        .disabled(transcriber.isActive || isRequestingTranscription)
-        .accessibilityLabel("Entry \(index + 1), \(entry.createdAt.formatted(date: .abbreviated, time: .shortened))")
-        .accessibilityAddTraits(isSelected ? .isSelected : AccessibilityTraits())
+        .frame(width: 180, alignment: .leading)
+        .background(entryChipFill(isSelected: isSelected), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(
+                    isSelected ? theme.primary.opacity(0.65) : theme.hairline,
+                    lineWidth: isSelected ? 1.2 : 0.7
+                )
+        }
+        .accessibilityElement(children: .contain)
     }
 
     private func entryChipFill(isSelected: Bool) -> Color {
@@ -480,6 +570,18 @@ struct NoteComposerView: View {
                     .foregroundStyle(theme.textSecondary)
                     .lineLimit(3)
             }
+
+            Button(role: .destructive) {
+                activeDeletionAlert = .entry(entry)
+            } label: {
+                Label("Delete this note", systemImage: "trash")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .tint(Color.lwError)
+            .disabled(transcriber.isActive || isRequestingTranscription)
+            .accessibilityHint("Deletes only this entry. Other entries in the note are kept.")
         }
     }
 
@@ -610,6 +712,42 @@ struct NoteComposerView: View {
         transcriptionStartTask = nil
         isRequestingTranscription = false
         localError = nil
+    }
+
+    private func deleteEntry(_ entry: PostNoteEntry) async {
+        let wasSelected = entry.id == selectedEntryID
+        let outcome = await app.notes.deleteEntry(postID: postID, entryID: entry.id)
+        switch outcome {
+        case .deletedEntry(let nextEntryID):
+            if wasSelected, let nextEntryID {
+                selectedEntryID = nextEntryID
+            }
+            localError = nil
+        case .deletedNote:
+            localError = nil
+            notifyNoteDeleted()
+        case .notFound:
+            localError = "That entry is no longer in this note."
+        case .failed:
+            localError = app.notes.errorMessage ?? "That note couldn’t be deleted. Try again."
+        }
+    }
+
+    private func deleteEntireNote() async {
+        if await app.notes.deleteNote(postID: postID) {
+            localError = nil
+            notifyNoteDeleted()
+        } else {
+            localError = app.notes.errorMessage ?? "That note couldn’t be deleted. Try again."
+        }
+    }
+
+    private func notifyNoteDeleted() {
+        if let onNoteDeleted {
+            onNoteDeleted()
+        } else {
+            onClose?()
+        }
     }
 
     private func close() {

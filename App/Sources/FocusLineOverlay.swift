@@ -4,9 +4,11 @@ import SwiftUI
 /// untouched; the up/down controls move the window by one measured line so it
 /// snaps rather than sliding freely.
 struct FocusLineOverlay: View {
-    @Binding var bandTop: CGFloat
+    let bandTop: CGFloat
     let lineHeight: CGFloat
     let theme: ForumTheme
+    /// +1 moves to the next real rendered text line, -1 to the previous one.
+    let onStep: (Int) -> Void
 
     private let dimOpacity = 0.46
 
@@ -38,20 +40,18 @@ struct FocusLineOverlay: View {
                             .frame(height: 36)
                             .background(.black.opacity(0.55), in: Capsule())
                         Button {
-                            bandTop = max(0, top - band)
+                            onStep(-1)
                         } label: {
                             Image(systemName: "chevron.up")
                                 .frame(width: 44, height: 44)
                         }
-                        .disabled(top <= 0)
                         .accessibilityLabel("Focus line up")
                         Button {
-                            bandTop = min(maximumTop, top + band)
+                            onStep(1)
                         } label: {
                             Image(systemName: "chevron.down")
                                 .frame(width: 44, height: 44)
                         }
-                        .disabled(top >= maximumTop)
                         .accessibilityLabel("Focus line down")
                     }
                     .font(.footnote.weight(.semibold))

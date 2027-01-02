@@ -1,9 +1,11 @@
+import Foundation
 import PosteriorCore
 import SwiftUI
 
 struct NarrationView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var scrubTime: TimeInterval?
     @State private var wasPlayingBeforeScrub = false
@@ -85,6 +87,18 @@ struct NarrationView: View {
         .onChange(of: app.settings.speechVoiceIdentifier) { _, _ in
             app.narration.reconfigureIfNeeded()
         }
+        .onDisappear {
+            // A scrub whose gesture never reported its end (the cover closed
+            // mid-drag) must not leave the controller pinned to a preview.
+            guard scrubTime != nil else { return }
+            let shouldResume = wasPlayingBeforeScrub
+            scrubTime = nil
+            wasPlayingBeforeScrub = false
+            app.narration.cancelPreview()
+            if shouldResume {
+                app.narration.play()
+            }
+        }
     }
 
     private func chapterPickerButton(
@@ -138,7 +152,7 @@ struct NarrationView: View {
         if narration.isPreparing {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("Preparing narrationâ€¦")
+                Text("Preparing narration…")
                     .font(.subheadline)
                     .foregroundStyle(narration.forum.theme.textSecondary)
             }
@@ -156,6 +170,7 @@ struct NarrationView: View {
                 NarrationFollowView(
                     script: narration.script,
                     chapters: narration.chapters,
+                    currentChapterID: narration.currentChapterIndex,
                     currentParagraphID: narration.currentParagraphID,
                     currentSentenceID: narration.currentSentenceID,
                     currentWordRange: narration.currentWordRange,
@@ -188,12 +203,13 @@ struct NarrationView: View {
         let position = scrubTime ?? narration.currentTime
         let duration = max(narration.totalDuration, 0.01)
         let markers = chapterMarkers(narration)
+        let preview = scrubTime.flatMap { narration.scrubPreview(at: $0) }
         return VStack(spacing: 8) {
             if narration.isBuffering, !narration.isPreparing {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.mini)
-                    Text("Preparing this chapterâ€¦")
+                    Text("Preparing this chapter…")
                         .font(.caption2)
                         .foregroundStyle(theme.textSecondary)
                     Spacer()
@@ -205,12 +221,17 @@ struct NarrationView: View {
                 duration: duration,
                 markers: markers,
                 currentChapterID: narration.currentChapterIndex,
-                isEnabled: !narration.isPreparing && narration.totalDuration > 0,
+                isEnabled: narration.canScrub,
                 theme: theme,
                 onScrubStart: {
-                    wasPlayingBeforeScrub = narration.isPlaying
+                    // Buffering toward playback still counts as playing intent,
+                    // including while the scrubber is usable during preparation.
+                    wasPlayingBeforeScrub = narration.isPlaying || narration.intendsToPlay
                     narration.pause()
                     narration.mode = .captions
+                    let start = narration.currentTime
+                    scrubTime = start
+                    narration.preview(at: start)
                 },
                 onScrubChange: { target in
                     scrubTime = target
@@ -219,10 +240,32 @@ struct NarrationView: View {
                 onScrubEnd: { target in
                     finishScrub(narration, target: target)
                 },
+                onScrubCancel: {
+                    cancelScrub(narration)
+                },
                 onChapterTap: { chapterID in
                     scrubTime = nil
+                    narration.cancelPreview()
                     narration.seek(toChapterID: chapterID)
+                    resumeAfterScrub(narration)
                 }
+            )
+            .overlay(alignment: .top) {
+                if let preview {
+                    NarrationScrubPreviewCard(
+                        preview: preview,
+                        theme: theme,
+                        reduceMotion: reduceMotion
+                    )
+                    .padding(.horizontal, 2)
+                    .offset(y: -(NarrationScrubPreviewCard.height + 8))
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.12),
+                value: scrubTime != nil
             )
             .accessibilityElement()
             .accessibilityLabel("Narration position")
@@ -307,18 +350,34 @@ struct NarrationView: View {
 
     private func finishScrub(_ narration: NarrationController, target: TimeInterval) {
         let atEnd = target >= narration.totalDuration - 0.05
+        let wasPlaying = wasPlayingBeforeScrub
         scrubTime = nil
+        wasPlayingBeforeScrub = false
         narration.seek(seconds: target)
-        if wasPlayingBeforeScrub, !atEnd {
+        if wasPlaying, !atEnd {
             narration.play()
         }
+    }
+
+    /// Dismisses a scrub without committing it and puts narration back in the
+    /// state the user left (playing resumes, paused stays paused).
+    private func cancelScrub(_ narration: NarrationController) {
+        scrubTime = nil
+        narration.cancelPreview()
+        resumeAfterScrub(narration)
+    }
+
+    private func resumeAfterScrub(_ narration: NarrationController) {
+        guard wasPlayingBeforeScrub else { return }
+        wasPlayingBeforeScrub = false
+        narration.play()
     }
 
     private func adjustPosition(
         _ narration: NarrationController,
         direction: AccessibilityAdjustmentDirection
     ) {
-        guard narration.totalDuration > 0, !narration.isPreparing else { return }
+        guard narration.canScrub else { return }
         let step = max(5, narration.totalDuration * 0.05)
         let target: TimeInterval
         switch direction {
@@ -329,7 +388,7 @@ struct NarrationView: View {
         @unknown default:
             return
         }
-        let wasPlaying = narration.isPlaying
+        let wasPlaying = narration.isPlaying || narration.intendsToPlay
         if wasPlaying {
             narration.pause()
         }
@@ -352,7 +411,11 @@ struct NarrationView: View {
     }
 
     private func speedLabel(_ speed: Double) -> String {
-        String(format: "%.2gÃ—", speed)
+        // "%.2g" rounds 1.25 down to "1.2"; keep the real preset value instead.
+        var text = String(format: "%.2f", speed)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text + "×"
     }
 }
 
@@ -372,9 +435,11 @@ private struct NarrationScrubber: View {
     let onScrubStart: () -> Void
     let onScrubChange: (TimeInterval) -> Void
     let onScrubEnd: (TimeInterval) -> Void
+    let onScrubCancel: () -> Void
     let onChapterTap: (Int) -> Void
 
-    @State private var isScrubbing = false
+    @State private var isTouching = false
+    private let tapSlop: CGFloat = 6
 
     private let height: CGFloat = 58
     private let horizontalInset: CGFloat = 8
@@ -442,6 +507,11 @@ private struct NarrationScrubber: View {
             .allowsHitTesting(isEnabled)
         }
         .frame(height: height)
+        .onChange(of: isEnabled) { _, enabled in
+            guard !enabled, isTouching else { return }
+            isTouching = false
+            onScrubCancel()
+        }
     }
 
     private var playbackFraction: Double {
@@ -464,26 +534,29 @@ private struct NarrationScrubber: View {
     }
 
     private func handleDragChanged(_ value: DragGesture.Value, width: CGFloat) {
-        if !isScrubbing {
-            guard abs(value.location.x - value.startLocation.x) > 6 else { return }
-            isScrubbing = true
+        // Begin on touch-down, not after a movement threshold, so holding the
+        // bar alone shows the preview at the target position.
+        if !isTouching {
+            isTouching = true
             onScrubStart()
         }
         onScrubChange(time(at: value.location.x, width: width))
     }
 
     private func handleDragEnded(_ value: DragGesture.Value, width: CGFloat) {
-        if isScrubbing {
-            isScrubbing = false
-            onScrubEnd(time(at: value.location.x, width: width))
-            return
-        }
-        if let marker = nearestMarker(to: value.location.x, width: width) {
-            onChapterTap(marker.id)
-        } else {
-            let target = time(at: value.location.x, width: width)
+        let target = time(at: value.location.x, width: width)
+        guard isTouching else {
+            // Defensive: a gesture that ended without any change still seeks.
             onScrubStart()
             onScrubChange(target)
+            onScrubEnd(target)
+            return
+        }
+        isTouching = false
+        let moved = abs(value.location.x - value.startLocation.x) > tapSlop
+        if !moved, let marker = nearestMarker(to: value.startLocation.x, width: width) {
+            onChapterTap(marker.id)
+        } else {
             onScrubEnd(target)
         }
     }
@@ -524,6 +597,130 @@ private struct NarrationScrubber: View {
     }
 }
 
+/// The compact "mini captions" card that floats above the duration bar while
+/// the listener holds it. It scrolls the marked-up script around the target
+/// and only shows chapter marks that already exist in the narration plan.
+private struct NarrationScrubPreviewCard: View {
+    let preview: NarrationScrubPreview
+    let theme: ForumTheme
+    let reduceMotion: Bool
+
+    static let height: CGFloat = 186
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if preview.chapterCount > 0 {
+                chapterHeader
+                    .padding(.horizontal, 12)
+                    .padding(.top, 9)
+                    .padding(.bottom, 7)
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(height: 0.5)
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(preview.rows) { row in
+                            rowView(row)
+                                .id(row.id)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onAppear {
+                    guard let focus = preview.focusRowID else { return }
+                    proxy.scrollTo(focus, anchor: .center)
+                }
+                .onChange(of: preview.focusRowID) { _, focus in
+                    guard let focus else { return }
+                    if reduceMotion {
+                        proxy.scrollTo(focus, anchor: .center)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            proxy.scrollTo(focus, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.height)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(theme.hairline, lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        .accessibilityHidden(true)
+    }
+
+    private var chapterHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "bookmark.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(theme.primary)
+            if let ordinal = preview.chapterOrdinal {
+                Text("Chapter \(ordinal) of \(preview.chapterCount)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.primary)
+                if let title = preview.chapterTitle, !title.isEmpty {
+                    Text(title)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("From the beginning")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.textSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func rowView(_ row: NarrationScrubPreview.Row) -> some View {
+        let isFocus = row.id == preview.focusRowID
+        return VStack(alignment: .leading, spacing: 2) {
+            if row.isSectionStart, let ordinal = row.chapterOrdinal {
+                HStack(spacing: 4) {
+                    Rectangle()
+                        .fill(theme.primary)
+                        .frame(width: 2, height: 9)
+                    Text("Chapter \(ordinal)")
+                        .font(.system(size: 9, weight: .semibold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(theme.primary)
+                }
+            }
+            Text(row.text)
+                .font(row.isHeading ? .caption.weight(.semibold) : .caption)
+                .foregroundStyle(isFocus ? theme.textPrimary : theme.textSecondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isFocus ? theme.highlight : Color.clear)
+        }
+        .overlay(alignment: .leading) {
+            if row.isHeading {
+                Rectangle()
+                    .fill(theme.primary.opacity(0.7))
+                    .frame(width: 2)
+                    .padding(.vertical, 4)
+            }
+        }
+    }
+}
+
 private struct NarrationChapterSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -556,7 +753,7 @@ private struct NarrationChapterSheet: View {
                     ForEach(narration.chapters) { chapter in
                         chapterRow(
                             title: chapter.title,
-                            detail: "Chapter \(chapter.id + 1) Â· \(narrationDurationText(narration.duration(ofChapter: chapter)))",
+                            detail: "Chapter \(chapter.id + 1) · \(narrationDurationText(narration.duration(ofChapter: chapter)))",
                             isCurrent: narration.currentChapterIndex == chapter.id,
                             action: {
                                 narration.playChapter(chapter.id)
@@ -581,7 +778,7 @@ private struct NarrationChapterSheet: View {
     private var summary: String {
         let count = narration.chapters.count
         let total = narrationDurationText(narration.totalDuration)
-        return "\(count) chapter\(count == 1 ? "" : "s") Â· \(total) total"
+        return "\(count) chapter\(count == 1 ? "" : "s") · \(total) total"
     }
 
     private var hasLead: Bool {
@@ -632,6 +829,7 @@ private struct NarrationChapterSheet: View {
 private struct NarrationFollowView: View {
     let script: NarrationScript?
     let chapters: [NarrationChapter]
+    let currentChapterID: Int?
     let currentParagraphID: Int?
     let currentSentenceID: Int?
     let currentWordRange: NSRange?
@@ -640,6 +838,7 @@ private struct NarrationFollowView: View {
     let onPlayChapter: (Int) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var snap = NarrationChapterScrollSnap()
 
     private var headings: [Int: NarrationChapter] {
         Dictionary(
@@ -690,16 +889,52 @@ private struct NarrationFollowView: View {
                 .padding(.bottom, 28)
             }
             .onAppear {
+                snap.prime(chapterID: currentChapterID)
                 if let currentParagraphID {
                     proxy.scrollTo(currentParagraphID, anchor: .center)
                 }
             }
+            .onChange(of: currentChapterID) { _, newValue in
+                let action = snap.update(chapterID: newValue, now: now)
+                guard action == .snap,
+                      let newValue,
+                      let chapter = chapters.first(where: { $0.id == newValue }) else {
+                    return
+                }
+                scroll(proxy, to: chapter.headingParagraphIndex, anchor: .top)
+            }
             .onChange(of: currentParagraphID) { _, newValue in
                 guard let newValue else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                    proxy.scrollTo(newValue, anchor: .center)
+                // Entering a chapter fetches up at its heading even if the
+                // chapter notification and the paragraph notification arrive in
+                // either order. The heading paragraph is still the chapter
+                // boundary; nothing is inferred from plain text.
+                if let chapter = headings[newValue], chapter.id != snap.chapterID {
+                    snap.update(chapterID: chapter.id, now: now)
+                    scroll(proxy, to: chapter.headingParagraphIndex, anchor: .top)
+                    return
                 }
+                // Hold the chapter start briefly so it can be read before line
+                // tracking resumes.
+                guard snap.allowsFollow(at: now) else { return }
+                scroll(proxy, to: newValue, anchor: .center)
             }
+        }
+    }
+
+    private var now: TimeInterval {
+        // Monotonic: a wall-clock adjustment must not lengthen or shorten the
+        // chapter hold.
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    private func scroll(
+        _ proxy: ScrollViewProxy,
+        to id: Int,
+        anchor: UnitPoint
+    ) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+            proxy.scrollTo(id, anchor: anchor)
         }
     }
 }
@@ -827,7 +1062,7 @@ private struct NarrationFocusView: View {
     }
 
     private var attributedWord: AttributedString {
-        guard let word, !word.isEmpty else { return AttributedString("â€¦") }
+        guard let word, !word.isEmpty else { return AttributedString("…") }
         let characters = Array(word)
         let focus = min(RSVP.optimalRecognitionOffset(for: word), max(0, characters.count - 1))
         var result = AttributedString(String(characters[..<focus]))
@@ -865,7 +1100,7 @@ private struct NarrationCaptionsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24)
                 } else {
-                    Text("Waiting for narrationâ€¦")
+                    Text("Waiting for narration…")
                         .font(AppTypography.reading(size: nextSize))
                         .foregroundStyle(theme.textSecondary)
                 }
@@ -903,7 +1138,7 @@ private struct NarrationCaptionsView: View {
     }
 }
 
-private func narrationDurationText(_ seconds: TimeInterval) -> String {
+func narrationDurationText(_ seconds: TimeInterval) -> String {
     let total = Int(max(0, seconds).rounded(.down))
     let hours = total / 3600
     let minutes = (total % 3600) / 60

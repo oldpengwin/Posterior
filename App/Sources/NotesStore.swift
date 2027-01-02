@@ -9,6 +9,39 @@ enum PostNoteFileStoreError: Error, Sendable {
     case fileTooLarge
 }
 
+enum NotesImportError: Error, Equatable, Sendable {
+    case unsupportedFile
+    case unreadableFile
+    case tooLarge
+    case noEntries
+    case invalidNote
+    case saveFailed
+
+    var userMessage: String {
+        switch self {
+        case .unsupportedFile:
+            return "Only Posterior note files (.md or .markdown) can be imported."
+        case .unreadableFile:
+            return "That file couldn’t be read. It may have moved or be unavailable."
+        case .tooLarge:
+            return "That note file is larger than the 8 MB import limit."
+        case .noEntries:
+            return "That note file contains no entries to import."
+        case .invalidNote:
+            return "That file isn’t a readable Posterior note. It may be corrupt or from another app."
+        case .saveFailed:
+            return "The imported note couldn’t be saved to this device. Try again."
+        }
+    }
+}
+
+enum NoteEntryDeletionOutcome: Equatable, Sendable {
+    case deletedEntry(nextEntryID: UUID?)
+    case deletedNote
+    case notFound
+    case failed
+}
+
 /// Owns the Notes directory and every block of disk IO. The main-actor store
 /// keeps the observable model; this actor keeps writes serial, atomic, and
 /// off the main thread.
@@ -101,7 +134,15 @@ actor PostNoteFileStore {
 
     func upsert(_ note: PostNote) throws -> String {
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
-        let fileName = try availableFileName(for: note)
+        let existing = fileNames[note.postID]
+        let fileName: String
+        if let existing,
+           PostNoteNaming.isSafeFileName(existing),
+           !PostNoteNaming.isLegacyFileName(existing) {
+            fileName = existing
+        } else {
+            fileName = try availableFileName(for: note)
+        }
         let destination = root.appendingPathComponent(fileName, isDirectory: false)
         try validateDestination(destination)
 
@@ -111,7 +152,35 @@ actor PostNoteFileStore {
             throw PostNoteFileStoreError.fileTooLarge
         }
         try data.write(to: destination, options: .atomic)
+
+        // A legacy `notes: ...md` file is migrated by writing the new
+        // `note - ...md` copy first. Only after that write is durable do we
+        // remove the old file, so an interruption never loses the note.
+        if let previous = existing, previous != fileName {
+            let previousURL = root.appendingPathComponent(previous, isDirectory: false)
+            if fileManager.fileExists(atPath: previousURL.path) {
+                do {
+                    try fileManager.removeItem(at: previousURL)
+                } catch {
+                    // The new copy is safe. Keep tracking the old path so a
+                    // later delete removes both instead of silently stranding it.
+                    duplicateFileNames[note.postID, default: []].append(previous)
+                    #if DEBUG
+                    OpenLog.stage("notes.migrate.removeFailed \(error)")
+                    #endif
+                }
+            }
+        }
+
         fileNames[note.postID] = fileName
+        if var duplicates = duplicateFileNames[note.postID] {
+            duplicates.removeAll { $0 == fileName }
+            if duplicates.isEmpty {
+                duplicateFileNames.removeValue(forKey: note.postID)
+            } else {
+                duplicateFileNames[note.postID] = duplicates
+            }
+        }
         return fileName
     }
 
@@ -141,8 +210,23 @@ actor PostNoteFileStore {
     }
 
     private func availableFileName(for note: PostNote) throws -> String {
-        if let existing = fileNames[note.postID], PostNoteNaming.isSafeFileName(existing) {
+        if let existing = fileNames[note.postID],
+           PostNoteNaming.isSafeFileName(existing),
+           !PostNoteNaming.isLegacyFileName(existing) {
             return existing
+        }
+
+        // A legacy note may already have a copy under the newer name from an
+        // earlier interrupted migration. Reuse that copy rather than creating
+        // yet another file for the same post.
+        if let duplicate = duplicateFileNames[note.postID]?.first(where: { name in
+            PostNoteNaming.isSafeFileName(name)
+                && !PostNoteNaming.isLegacyFileName(name)
+                && fileManager.fileExists(
+                    atPath: root.appendingPathComponent(name, isDirectory: false).path
+                )
+        }) {
+            return duplicate
         }
 
         for attempt in 0..<500 {
@@ -177,6 +261,8 @@ actor PostNoteFileStore {
 @MainActor
 @Observable
 final class NotesStore {
+    static let maximumImportBytes = 8 * 1024 * 1024
+
     let storage: ReaderStorage
     let root: URL
 
@@ -299,11 +385,13 @@ final class NotesStore {
         }
     }
 
-    /// Opens the single note for this post, creating one entry at the captured
-    /// reading anchor only when the post has no note yet. A remembered selection
-    /// wins; otherwise the nearest anchor is selected.
+    /// The edge-pull path. Opens the post's single note document, creating it
+    /// when needed, and always appends a fresh timestamped entry at the captured
+    /// reading anchor. It never reselects an earlier entry, so pulling the
+    /// drawer in again from a reading position always starts a new entry.
+    /// Selecting an existing yellow mark uses `selectEntry(postID:entryID:)`.
     @discardableResult
-    func openOrCreateNote(
+    func createEntryAtReadingAnchor(
         postID: String,
         title: String,
         sourceURL: String?,
@@ -316,22 +404,11 @@ final class NotesStore {
 
         if let index = notes.firstIndex(where: { $0.postID == postID }) {
             var note = notes[index]
-            if note.entries.isEmpty {
-                let entry = note.addEntry(anchor: anchor, at: now)
-                notes[index] = note
-                selectedEntryIDs[postID] = entry.id
-                enqueueSave(note)
-                return entry.id
-            }
-            if let selected = selectedEntryIDs[postID], note.entry(withID: selected) != nil {
-                return selected
-            }
-            if let nearest = nearestEntry(in: note, to: anchor) {
-                selectedEntryIDs[postID] = nearest.id
-                return nearest.id
-            }
-            selectedEntryIDs[postID] = note.entries.first?.id
-            return note.entries.first?.id
+            let entry = note.addEntry(anchor: anchor, at: now)
+            notes[index] = note
+            selectedEntryIDs[postID] = entry.id
+            enqueueSave(note)
+            return entry.id
         }
 
         var note = PostNote(
@@ -389,6 +466,138 @@ final class NotesStore {
         selectedEntryIDs[postID] = entryID
         enqueueSave(notes[index])
         return true
+    }
+
+    /// Deletes exactly one entry and leaves every other entry untouched.
+    /// Deleting the final entry deletes the note file and its marks, so a note
+    /// can never become an unreachable empty document.
+    @discardableResult
+    func deleteEntry(
+        postID: String,
+        entryID: UUID,
+        now: Date = Date()
+    ) async -> NoteEntryDeletionOutcome {
+        await flush()
+        guard let index = notes.firstIndex(where: { $0.postID == postID }),
+              let removed = notes[index].entry(withID: entryID) else {
+            return .notFound
+        }
+
+        if notes[index].entries.count == 1 {
+            return await deleteNote(postID: postID) ? .deletedNote : .failed
+        }
+
+        guard notes[index].removeEntry(id: entryID, at: now) else { return .notFound }
+        let next = nearestEntry(in: notes[index], to: removed.anchor)?.id
+        if selectedEntryIDs[postID] == entryID || selectedEntryIDs[postID] == nil {
+            selectedEntryIDs[postID] = next
+        }
+        enqueueSave(notes[index])
+        return .deletedEntry(nextEntryID: next)
+    }
+
+    /// Imports a Posterior Markdown note chosen by the user. The file is read
+    /// with a size cap, decoded from its lossless structured block, merged into
+    /// an existing note for the same post (never dropping local entries), and
+    /// saved through the same single-file-per-post store.
+    func importNote(from url: URL) async -> Result<PostNote, NotesImportError> {
+        await loadIfNeeded()
+        guard loadErrorMessage == nil else { return .failure(.unreadableFile) }
+
+        let extensionName = url.pathExtension.lowercased()
+        guard extensionName == "md" || extensionName == "markdown" else {
+            return .failure(.unsupportedFile)
+        }
+
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
+
+        let data: Data
+        do {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true else { return .failure(.unreadableFile) }
+            if let size = values.fileSize, size > Self.maximumImportBytes {
+                return .failure(.tooLarge)
+            }
+            // Read through a capped handle so a missing or lying file-size
+            // attribute cannot pull an unbounded file into memory.
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            data = try handle.read(upToCount: Self.maximumImportBytes + 1) ?? Data()
+        } catch {
+            return .failure(.unreadableFile)
+        }
+        guard data.count <= Self.maximumImportBytes else { return .failure(.tooLarge) }
+        guard let markdown = String(data: data, encoding: .utf8) else {
+            return .failure(.invalidNote)
+        }
+
+        let imported: PostNote
+        do {
+            imported = try PostNoteMarkdown.decode(markdown)
+        } catch {
+            return .failure(.invalidNote)
+        }
+        guard !imported.entries.isEmpty else { return .failure(.noEntries) }
+
+        let merged = mergeImported(imported)
+        if let index = notes.firstIndex(where: { $0.postID == merged.postID }) {
+            notes[index] = merged
+        } else {
+            notes.insert(merged, at: 0)
+        }
+        if let selected = selectedEntryIDs[merged.postID],
+           merged.entry(withID: selected) != nil {
+            // Keep a still-valid selection.
+        } else {
+            selectedEntryIDs[merged.postID] = merged.orderedEntries.first?.id
+        }
+        enqueueSave(merged)
+        await flush()
+        if failedSaveIDs.contains(merged.postID) {
+            return .failure(.saveFailed)
+        }
+        return .success(merged)
+    }
+
+    private func mergeImported(_ imported: PostNote) -> PostNote {
+        guard let existing = note(for: imported.postID) else { return imported }
+
+        var entriesByID: [UUID: PostNoteEntry] = [:]
+        for entry in existing.entries {
+            entriesByID[entry.id] = entry
+        }
+        for entry in imported.entries {
+            guard let current = entriesByID[entry.id] else {
+                entriesByID[entry.id] = entry
+                continue
+            }
+            if entry.updatedAt > current.updatedAt {
+                entriesByID[entry.id] = entry
+            }
+        }
+
+        let existingTitle = existing.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existingForum = existing.forumName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PostNote(
+            postID: existing.postID,
+            title: existingTitle.isEmpty ? imported.title : existing.title,
+            sourceURL: Self.nonEmpty(existing.sourceURL) ?? Self.nonEmpty(imported.sourceURL),
+            forumName: existingForum.isEmpty ? imported.forumName : existing.forumName,
+            createdAt: min(existing.createdAt, imported.createdAt),
+            updatedAt: max(existing.updatedAt, imported.updatedAt),
+            entries: Array(entriesByID.values)
+        )
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return value
     }
 
     @discardableResult

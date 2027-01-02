@@ -17,6 +17,7 @@ struct ReaderWebView: UIViewRepresentable {
     let readerFontSize: Double
     var isDyslexiaEnabled = false
     var readerLineSpacing: Double = 1.65
+    var focusLineController: ReaderFocusLineController? = nil
     var vote: PostVoteState? = nil
     var voterSignedIn: Bool = false
     var isVoting: Bool = false
@@ -57,6 +58,8 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.readerFontSize = readerFontSize
         context.coordinator.isDyslexiaEnabled = isDyslexiaEnabled
         context.coordinator.readerLineSpacing = readerLineSpacing
+        context.coordinator.focusLineController = focusLineController
+        focusLineController?.attach(webView)
         context.coordinator.noteMarks = noteMarks
         context.coordinator.isNoteGestureEnabled = isNoteGestureEnabled
         context.coordinator.onEdgeNote = onEdgeNote
@@ -106,6 +109,8 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.readerFontSize = readerFontSize
         context.coordinator.isDyslexiaEnabled = isDyslexiaEnabled
         context.coordinator.readerLineSpacing = readerLineSpacing
+        context.coordinator.focusLineController = focusLineController
+        focusLineController?.attach(webView)
         context.coordinator.vote = vote
         context.coordinator.voterSignedIn = voterSignedIn
         context.coordinator.isVoting = isVoting
@@ -132,6 +137,8 @@ struct ReaderWebView: UIViewRepresentable {
         let controller = uiView.configuration.userContentController
         controller.removeScriptMessageHandler(forName: "posteriorVote")
         controller.removeScriptMessageHandler(forName: "posteriorNotes")
+        coordinator.focusLineController?.detach()
+        coordinator.focusLineController = nil
         coordinator.teardown()
     }
 
@@ -154,6 +161,7 @@ struct ReaderWebView: UIViewRepresentable {
         var readerFontSize: Double = 19
         var isDyslexiaEnabled = false
         var readerLineSpacing: Double = 1.65
+        var focusLineController: ReaderFocusLineController?
         private var loadedPageURL: URL?
         private var navigationGate = ReaderNavigationGate()
         var didLoad = false
@@ -327,6 +335,9 @@ struct ReaderWebView: UIViewRepresentable {
             applyReaderTypography(to: webView)
             applyVoteState(to: webView)
             applyNoteMarks(to: webView)
+            if let focusLineController {
+                Task { await focusLineController.sync() }
+            }
             onLoadFinished()
         }
 

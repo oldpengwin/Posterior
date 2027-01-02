@@ -14,7 +14,7 @@ Posterior keeps each forum's own reading language instead of flattening them int
 - **Offline library.** Save a post for **3, 7, or 30 days**. The app stores a compressed archive of sanitized HTML, extracted text, and downscaled images, rendered by WebKit on the device. Expiry reminders are scheduled locally. "Keep Longer" offers the same three windows. No ZIM; the Markdown/HTML rendering path was explicitly chosen.
 - **Listen.** System TTS with the best installed Apple voice by default, enhanced/premium voice selection, speed and pitch, background playback while the phone is locked, lock-screen controls, and three modes: full-text word highlighting, one-word focus, and captions.
 - **RSVP.** A silent speed reader with an optimal-recognition-point highlight, punctuation pauses, back/forward five, a draggable words-per-minute slider, and persisted WPM.
-- **Reading noise.** White, inverse-A-weighted grey, and brown seamless loops, with volume and a timer. Noise and narration do not overlap.
+- **Reading noise.** White, inverse-A-weighted grey, and brown seamless loops, with volume and a timer. Noise can play alongside narration.
 - **Drafts.** Local recovery merged with the selected forum's drafts; Markdown editing and sync.
 - **Search and profiles.** Profile search and a profile's posts, using the selected forum's own search surface.
 - **EPUB.** DRM-free reflowable EPUB import through the shared reader.
