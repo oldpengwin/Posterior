@@ -52,13 +52,20 @@ final class EAForumChallengeBridge: NSObject {
                     'Accept': 'application/json'
                 };
                 if (token) { headers.loginToken = token; }
-                const response = await fetch('/graphql', {
-                    method: 'POST',
-                    credentials: 'include',
-                    headers,
-                    body: payload
-                });
-                return { status: response.status, text: await response.text() };
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 25000);
+                try {
+                    const response = await fetch('/graphql', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers,
+                        signal: controller.signal,
+                        body: payload
+                    });
+                    return { status: response.status, text: await response.text() };
+                } finally {
+                    clearTimeout(timer);
+                }
             """, arguments: ["payload": payload, "token": loginToken ?? ""], in: nil, contentWorld: .page)
         } catch {
             throw APIError.rateLimited
@@ -98,16 +105,11 @@ final class EAForumChallengeBridge: NSObject {
         }
         let task = Task { @MainActor in
             try await self.loadChallenge()
+            self.isPrepared = true
         }
         preparationTask = task
-        do {
-            try await task.value
-            preparationTask = nil
-            isPrepared = true
-        } catch {
-            preparationTask = nil
-            throw error
-        }
+        defer { preparationTask = nil }
+        try await task.value
     }
 
     private func loadChallenge() async throws {

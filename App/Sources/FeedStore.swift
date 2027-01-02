@@ -45,6 +45,7 @@ final class FeedStore {
     func load(mode requestedMode: FeedMode) async {
         generation += 1
         let currentGeneration = generation
+        let requestForum = forum
         isLoading = true
         errorMessage = nil
 
@@ -57,7 +58,7 @@ final class FeedStore {
 
         do {
             let fetched = try await api.posts(view: requestedMode.apiView, limit: limit, offset: 0)
-            guard currentGeneration == generation, mode == requestedMode else { return }
+            guard currentGeneration == generation, mode == requestedMode, forum == requestForum else { return }
             var results = fetched.filter { $0.draft != true }
             let now = Date()
             switch requestedMode {
@@ -80,17 +81,27 @@ final class FeedStore {
             loadedMode = requestedMode
             try? await storage.saveFeedCache(
                 mode: requestedMode.rawValue,
-                forum: forum,
+                forum: requestForum,
                 posts: results
             )
         } catch APIError.cancelled {
             // The picker replaced this request; a newer task owns the result.
         } catch let error as APIError {
-            guard currentGeneration == generation, mode == requestedMode else { return }
-            await loadCachedFeed(for: requestedMode, fallback: error.userMessage)
+            guard currentGeneration == generation, mode == requestedMode, forum == requestForum else { return }
+            await loadCachedFeed(
+                for: requestedMode,
+                fallback: error.userMessage,
+                generation: currentGeneration,
+                forum: requestForum
+            )
         } catch {
-            guard currentGeneration == generation, mode == requestedMode else { return }
-            await loadCachedFeed(for: requestedMode, fallback: "Couldn’t load the feed. Try again.")
+            guard currentGeneration == generation, mode == requestedMode, forum == requestForum else { return }
+            await loadCachedFeed(
+                for: requestedMode,
+                fallback: "Couldn’t load the feed. Try again.",
+                generation: currentGeneration,
+                forum: requestForum
+            )
         }
 
         if currentGeneration == generation {
@@ -98,9 +109,22 @@ final class FeedStore {
         }
     }
 
-    private func loadCachedFeed(for requestedMode: FeedMode, fallback: String) async {
-        if let cached = try? await storage.loadFeedCache(mode: requestedMode.rawValue, forum: forum),
-           !cached.isEmpty {
+    private func loadCachedFeed(
+        for requestedMode: FeedMode,
+        fallback: String,
+        generation: Int,
+        forum: Forum
+    ) async {
+        let cached = try? await storage.loadFeedCache(
+            mode: requestedMode.rawValue,
+            forum: forum
+        )
+        // The cache read is another suspension point. A picker/forum switch can
+        // land while it runs; never publish the old feed after that.
+        guard generation == self.generation, mode == requestedMode, self.forum == forum else {
+            return
+        }
+        if let cached, !cached.isEmpty {
             posts = cached
             hasLoaded = true
             loadedMode = requestedMode
