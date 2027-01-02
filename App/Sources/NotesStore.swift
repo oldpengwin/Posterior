@@ -1,0 +1,502 @@
+import Foundation
+import Observation
+import PosteriorCore
+
+enum PostNoteFileStoreError: Error, Sendable {
+    case unsafeFileName
+    case unsafeDestination
+    case fileNameCollision
+    case fileTooLarge
+}
+
+/// Owns the Notes directory and every block of disk IO. The main-actor store
+/// keeps the observable model; this actor keeps writes serial, atomic, and
+/// off the main thread.
+actor PostNoteFileStore {
+    struct LoadResult: Sendable {
+        let notes: [PostNote]
+        let fileNames: [String: String]
+        let unreadableFileCount: Int
+        let duplicateFileCount: Int
+    }
+
+    private let root: URL
+    private let fileManager = FileManager.default
+    private let maximumFileBytes: Int
+    private var fileNames: [String: String] = [:]
+    private var duplicateFileNames: [String: [String]] = [:]
+
+    init(root: URL, maximumFileBytes: Int = 32 * 1024 * 1024) {
+        self.root = root
+        self.maximumFileBytes = maximumFileBytes
+    }
+
+    func load() throws -> LoadResult {
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        let urls = try fileManager.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        ).sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var notesByPostID: [String: PostNote] = [:]
+        var namesByPostID: [String: String] = [:]
+        var duplicatesByPostID: [String: [String]] = [:]
+        var unreadable = 0
+        var duplicateCount = 0
+
+        for url in urls {
+            let name = url.lastPathComponent
+            guard !name.hasPrefix("."), name.hasSuffix(".md") else { continue }
+            guard PostNoteNaming.isSafeFileName(name) else {
+                unreadable += 1
+                continue
+            }
+
+            do {
+                let values = try url.resourceValues(
+                    forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+                )
+                guard values.isSymbolicLink != true, values.isRegularFile == true else {
+                    unreadable += 1
+                    continue
+                }
+                if let size = values.fileSize, size > maximumFileBytes {
+                    unreadable += 1
+                    continue
+                }
+                let data = try Data(contentsOf: url)
+                let note = try PostNoteMarkdown.decode(String(decoding: data, as: UTF8.self))
+                if let existing = notesByPostID[note.postID],
+                   let existingName = namesByPostID[note.postID] {
+                    duplicateCount += 1
+                    if note.updatedAt > existing.updatedAt {
+                        duplicatesByPostID[note.postID, default: []].append(existingName)
+                        notesByPostID[note.postID] = note
+                        namesByPostID[note.postID] = name
+                    } else {
+                        duplicatesByPostID[note.postID, default: []].append(name)
+                    }
+                } else {
+                    notesByPostID[note.postID] = note
+                    namesByPostID[note.postID] = name
+                }
+            } catch {
+                unreadable += 1
+                #if DEBUG
+                OpenLog.stage("notes.load.skipped \(error)")
+                #endif
+            }
+        }
+
+        fileNames = namesByPostID
+        duplicateFileNames = duplicatesByPostID
+        return LoadResult(
+            notes: Array(notesByPostID.values),
+            fileNames: namesByPostID,
+            unreadableFileCount: unreadable,
+            duplicateFileCount: duplicateCount
+        )
+    }
+
+    func upsert(_ note: PostNote) throws -> String {
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        let fileName = try availableFileName(for: note)
+        let destination = root.appendingPathComponent(fileName, isDirectory: false)
+        try validateDestination(destination)
+
+        let markdown = try PostNoteMarkdown.encode(note)
+        let data = Data(markdown.utf8)
+        guard data.count <= maximumFileBytes else {
+            throw PostNoteFileStoreError.fileTooLarge
+        }
+        try data.write(to: destination, options: .atomic)
+        fileNames[note.postID] = fileName
+        return fileName
+    }
+
+    func remove(postID: String) throws {
+        var candidates: [String] = []
+        if let canonical = fileNames[postID] {
+            candidates.append(canonical)
+        }
+        if let duplicates = duplicateFileNames[postID], !duplicates.isEmpty {
+            // Extras first: if removing one of them fails, the canonical file is
+            // still there and the note never looks deleted when it is not.
+            candidates.insert(contentsOf: duplicates, at: 0)
+        }
+
+        for name in candidates {
+            guard PostNoteNaming.isSafeFileName(name) else {
+                throw PostNoteFileStoreError.unsafeFileName
+            }
+            let url = root.appendingPathComponent(name, isDirectory: false)
+            if fileManager.fileExists(atPath: url.path) {
+                try fileManager.removeItem(at: url)
+            }
+        }
+
+        fileNames.removeValue(forKey: postID)
+        duplicateFileNames.removeValue(forKey: postID)
+    }
+
+    private func availableFileName(for note: PostNote) throws -> String {
+        if let existing = fileNames[note.postID], PostNoteNaming.isSafeFileName(existing) {
+            return existing
+        }
+
+        for attempt in 0..<500 {
+            let candidate = PostNoteNaming.fileName(
+                title: note.title,
+                postID: note.postID,
+                collisionIndex: attempt
+            )
+            guard PostNoteNaming.isSafeFileName(candidate) else {
+                throw PostNoteFileStoreError.unsafeFileName
+            }
+            let occupiedByNote = fileNames.values.contains(candidate)
+            let occupiedOnDisk = fileManager.fileExists(
+                atPath: root.appendingPathComponent(candidate).path
+            )
+            if !occupiedByNote, !occupiedOnDisk {
+                return candidate
+            }
+        }
+        throw PostNoteFileStoreError.fileNameCollision
+    }
+
+    private func validateDestination(_ url: URL) throws {
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isSymbolicLink != true, values.isRegularFile == true else {
+            throw PostNoteFileStoreError.unsafeDestination
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class NotesStore {
+    let storage: ReaderStorage
+    let root: URL
+
+    var notes: [PostNote] = []
+    var isLoaded = false
+    var isLoading = false
+    var loadErrorMessage: String?
+    var saveErrorMessage: String?
+    var deleteErrorMessage: String?
+    var recoveryMessage: String?
+
+    var errorMessage: String? {
+        loadErrorMessage ?? saveErrorMessage ?? deleteErrorMessage
+    }
+
+    @ObservationIgnored private let files: PostNoteFileStore
+    @ObservationIgnored private var selectedEntryIDs: [String: UUID] = [:]
+    @ObservationIgnored private var pendingSaves: [String: PostNote] = [:]
+    @ObservationIgnored private var failedSaveIDs: Set<String> = []
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var saveChain: Task<Void, Never>?
+    private var fileNames: [String: String] = [:]
+
+    init(storage: ReaderStorage) {
+        self.storage = storage
+        let root = storage.supportRoot.appendingPathComponent(
+            PostNoteNaming.directoryName,
+            isDirectory: true
+        )
+        self.root = root
+        self.files = PostNoteFileStore(root: root)
+    }
+
+    func note(for postID: String) -> PostNote? {
+        notes.first { $0.postID == postID }
+    }
+
+    func sortedNotes() -> [PostNote] {
+        notes.sorted { lhs, rhs in
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+            return lhs.displayTitle.localizedCaseInsensitiveCompare(rhs.displayTitle) == .orderedAscending
+        }
+    }
+
+    /// The URL is the actual `.md` file the share sheet exports. It is nil
+    /// until the first atomic save has placed the file on disk.
+    func fileURL(for postID: String) -> URL? {
+        guard let name = fileNames[postID], PostNoteNaming.isSafeFileName(name) else { return nil }
+        let url = root.appendingPathComponent(name, isDirectory: false)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    func selectedEntryID(for postID: String) -> UUID? {
+        guard let id = selectedEntryIDs[postID], note(for: postID)?.entry(withID: id) != nil else {
+            return nil
+        }
+        return id
+    }
+
+    func selectEntry(postID: String, entryID: UUID) {
+        guard note(for: postID)?.entry(withID: entryID) != nil else { return }
+        selectedEntryIDs[postID] = entryID
+    }
+
+    func loadIfNeeded() async {
+        if isLoaded { return }
+        if let loadTask {
+            await loadTask.value
+            return
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.loadNow()
+        }
+        loadTask = task
+        await task.value
+        loadTask = nil
+    }
+
+    func reload() async {
+        await flush()
+        // Reading the files again would replace newer in-memory text with the
+        // older copy on disk. Never do that while a save is still failing.
+        guard failedSaveIDs.isEmpty else {
+            saveErrorMessage = "Notes couldn’t be saved to this device. Try again before reloading."
+            return
+        }
+        loadTask?.cancel()
+        loadTask = nil
+        isLoaded = false
+        loadErrorMessage = nil
+        await loadIfNeeded()
+    }
+
+    private func loadNow() async {
+        isLoading = true
+        loadErrorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let result = try await files.load()
+            notes = result.notes.sorted { $0.updatedAt > $1.updatedAt }
+            fileNames = result.fileNames
+            var warnings: [String] = []
+            if result.unreadableFileCount > 0 {
+                warnings.append("\(result.unreadableFileCount) note file\(result.unreadableFileCount == 1 ? "" : "s") could not be read and were left untouched.")
+            }
+            if result.duplicateFileCount > 0 {
+                warnings.append("More than one note file existed for \(result.duplicateFileCount) entr\(result.duplicateFileCount == 1 ? "y" : "ies"); the newest copy was opened.")
+            }
+            recoveryMessage = warnings.isEmpty ? nil : warnings.joined(separator: " ")
+            isLoaded = true
+        } catch {
+            loadErrorMessage = "Your notes couldn’t be opened from this device. Try again."
+            isLoaded = true
+            #if DEBUG
+            OpenLog.stage("notes.load.failed \(error)")
+            #endif
+        }
+    }
+
+    /// Opens the single note for this post, creating one entry at the captured
+    /// reading anchor only when the post has no note yet. A remembered selection
+    /// wins; otherwise the nearest anchor is selected.
+    @discardableResult
+    func openOrCreateNote(
+        postID: String,
+        title: String,
+        sourceURL: String?,
+        forumName: String,
+        anchor: PostNoteAnchor,
+        now: Date = Date()
+    ) async -> UUID? {
+        await loadIfNeeded()
+        guard loadErrorMessage == nil else { return nil }
+
+        if let index = notes.firstIndex(where: { $0.postID == postID }) {
+            var note = notes[index]
+            if note.entries.isEmpty {
+                let entry = note.addEntry(anchor: anchor, at: now)
+                notes[index] = note
+                selectedEntryIDs[postID] = entry.id
+                enqueueSave(note)
+                return entry.id
+            }
+            if let selected = selectedEntryIDs[postID], note.entry(withID: selected) != nil {
+                return selected
+            }
+            if let nearest = nearestEntry(in: note, to: anchor) {
+                selectedEntryIDs[postID] = nearest.id
+                return nearest.id
+            }
+            selectedEntryIDs[postID] = note.entries.first?.id
+            return note.entries.first?.id
+        }
+
+        var note = PostNote(
+            postID: postID,
+            title: title,
+            sourceURL: sourceURL,
+            forumName: forumName,
+            createdAt: now,
+            updatedAt: now
+        )
+        let entry = note.addEntry(anchor: anchor, at: now)
+        notes.insert(note, at: 0)
+        selectedEntryIDs[postID] = entry.id
+        enqueueSave(note)
+        return entry.id
+    }
+
+    /// Appends a timestamped entry at the supplied reading position. The new
+    /// entry is never written over an existing one; the core sorts it in.
+    @discardableResult
+    func addEntry(
+        postID: String,
+        anchor: PostNoteAnchor,
+        now: Date = Date()
+    ) -> UUID? {
+        guard let index = notes.firstIndex(where: { $0.postID == postID }) else { return nil }
+        var note = notes[index]
+        let entry = note.addEntry(anchor: anchor, at: now)
+        notes[index] = note
+        selectedEntryIDs[postID] = entry.id
+        enqueueSave(note)
+        return entry.id
+    }
+
+    func updateEntryText(
+        postID: String,
+        entryID: UUID,
+        text: String,
+        now: Date = Date()
+    ) {
+        guard let index = notes.firstIndex(where: { $0.postID == postID }) else { return }
+        guard notes[index].updateEntryText(id: entryID, text: text, at: now) else { return }
+        enqueueSave(notes[index])
+    }
+
+    @discardableResult
+    func appendTranscript(
+        postID: String,
+        entryID: UUID,
+        transcript: String,
+        now: Date = Date()
+    ) -> Bool {
+        guard let index = notes.firstIndex(where: { $0.postID == postID }) else { return false }
+        guard notes[index].appendTranscript(transcript, to: entryID, at: now) else { return false }
+        selectedEntryIDs[postID] = entryID
+        enqueueSave(notes[index])
+        return true
+    }
+
+    @discardableResult
+    func deleteNote(postID: String) async -> Bool {
+        await flush()
+        guard let index = notes.firstIndex(where: { $0.postID == postID }) else { return false }
+
+        do {
+            try await files.remove(postID: postID)
+            notes.remove(at: index)
+            selectedEntryIDs.removeValue(forKey: postID)
+            fileNames.removeValue(forKey: postID)
+            failedSaveIDs.remove(postID)
+            pendingSaves.removeValue(forKey: postID)
+            deleteErrorMessage = nil
+            if failedSaveIDs.isEmpty {
+                saveErrorMessage = nil
+            }
+            return true
+        } catch {
+            deleteErrorMessage = "That note couldn’t be deleted from this device. Try again."
+            #if DEBUG
+            OpenLog.stage("notes.delete.failed \(error)")
+            #endif
+            return false
+        }
+    }
+
+    /// Waits until every queued note write has reached disk or failed. Used
+    /// before closing an editor, sharing the file, reloading, and deleting.
+    func flush() async {
+        while true {
+            if let saveChain {
+                await saveChain.value
+            } else if !pendingSaves.isEmpty {
+                startSaveChainIfNeeded()
+            } else {
+                return
+            }
+        }
+    }
+
+    func retryFailedSaves() {
+        guard !failedSaveIDs.isEmpty else { return }
+        for postID in failedSaveIDs {
+            if let note = note(for: postID) {
+                pendingSaves[postID] = note
+            }
+        }
+        startSaveChainIfNeeded()
+    }
+
+    private func enqueueSave(_ note: PostNote) {
+        pendingSaves[note.postID] = note
+        startSaveChainIfNeeded()
+    }
+
+    private func startSaveChainIfNeeded() {
+        guard saveChain == nil, !pendingSaves.isEmpty else { return }
+        saveChain = Task { [weak self] in
+            guard let self else { return }
+            await self.drainPendingSaves()
+        }
+    }
+
+    private func drainPendingSaves() async {
+        while !pendingSaves.isEmpty {
+            let batch = pendingSaves
+            pendingSaves.removeAll()
+
+            for (postID, snapshot) in batch {
+                do {
+                    let name = try await files.upsert(snapshot)
+                    fileNames[postID] = name
+                    failedSaveIDs.remove(postID)
+                    if failedSaveIDs.isEmpty {
+                        saveErrorMessage = nil
+                    }
+                } catch PostNoteFileStoreError.fileTooLarge {
+                    failedSaveIDs.insert(postID)
+                    saveErrorMessage = "This note is too large to save. Shorten it and try again."
+                    #if DEBUG
+                    OpenLog.stage("notes.save.tooLarge \(postID)")
+                    #endif
+                } catch {
+                    failedSaveIDs.insert(postID)
+                    saveErrorMessage = "Notes couldn’t be saved to this device. Try again."
+                    #if DEBUG
+                    OpenLog.stage("notes.save.failed \(error)")
+                    #endif
+                }
+            }
+        }
+        saveChain = nil
+    }
+
+    private func nearestEntry(in note: PostNote, to anchor: PostNoteAnchor) -> PostNoteEntry? {
+        note.entries.min { lhs, rhs in
+            let leftBlockDelta = abs(lhs.anchor.blockIndex - anchor.blockIndex)
+            let rightBlockDelta = abs(rhs.anchor.blockIndex - anchor.blockIndex)
+            if leftBlockDelta != rightBlockDelta { return leftBlockDelta < rightBlockDelta }
+
+            let leftOffsetDelta = abs(lhs.anchor.characterOffset - anchor.characterOffset)
+            let rightOffsetDelta = abs(rhs.anchor.characterOffset - anchor.characterOffset)
+            if leftOffsetDelta != rightOffsetDelta { return leftOffsetDelta < rightOffsetDelta }
+
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+}

@@ -13,6 +13,7 @@ final class AppEnvironment {
     let storage: ReaderStorage
     let library: LibraryStore
     let drafts: DraftsStore
+    let notes: NotesStore
     let narration: NarrationController
     let noise: NoiseController
 
@@ -42,6 +43,7 @@ final class AppEnvironment {
         self.storage = storage
         self.library = LibraryStore(storage: storage)
         self.drafts = DraftsStore(api: api, storage: storage, forum: forum)
+        self.notes = NotesStore(storage: storage)
         self.narration = NarrationController(settings: settings)
         self.noise = NoiseController(settings: settings)
     }
@@ -93,16 +95,40 @@ final class AppEnvironment {
         var target = forum
         while true {
             await switchForum(target)
-            guard let next = pendingForum, next != target else {
+            if let next = pendingForum, next != target {
                 pendingForum = nil
-                break
+                target = next
+                continue
             }
             pendingForum = nil
-            target = next
-        }
 
-        await drafts.load(authenticated: currentUser != nil)
-        await feed.load(mode: feed.mode)
+            await drafts.load(authenticated: currentUser != nil)
+
+            // A tap during draft loading already changed selectedForum and
+            // feed.forum while the API actor is still on `target`. Loading the
+            // feed now would fetch target's posts and publish them under the
+            // new forum. Switch first; only issue the feed request once the API
+            // and the selected forum agree.
+            if let next = pendingForum, next != target {
+                pendingForum = nil
+                target = next
+                continue
+            }
+            pendingForum = nil
+
+            await feed.load(mode: feed.mode)
+
+            // A tap that lands while the feed request is in flight is safe for
+            // FeedStore (reset bumps its generation) but still needs the network
+            // switch, which only this loop performs.
+            if let next = pendingForum, next != target {
+                pendingForum = nil
+                target = next
+                continue
+            }
+            pendingForum = nil
+            break
+        }
     }
 
     private func switchForum(_ forum: Forum) async {

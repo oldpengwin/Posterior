@@ -22,6 +22,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Posterior uses the microphone to transcribe notes you record while reading. Recordings are transcribed on your device when the system supports it.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Posterior transcribes notes you record while reading so the raw words can be added to your note.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchScreen</key>
@@ -44,6 +48,10 @@
 	<array>
 		<string>ETBook-Roman.ttf</string>
 		<string>ETBook-Bold.ttf</string>
+		<string>OpenDyslexic-Regular.otf</string>
+		<string>OpenDyslexic-Bold.otf</string>
+		<string>OpenDyslexic-Italic.otf</string>
+		<string>OpenDyslexic-BoldItalic.otf</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>

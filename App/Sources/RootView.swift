@@ -5,6 +5,7 @@ enum AppTab: Hashable {
     case library
     case search
     case you
+    case notes
 }
 
 struct RootView: View {
@@ -60,6 +61,12 @@ struct RootView: View {
             Tab("You", systemImage: "person", value: AppTab.you) {
                 NavigationStack {
                     YouView()
+                }
+            }
+
+            Tab("Notes", systemImage: "note.text", value: AppTab.notes) {
+                NavigationStack {
+                    NotesTabView()
                 }
             }
         }

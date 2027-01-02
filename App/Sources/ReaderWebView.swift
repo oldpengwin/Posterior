@@ -1,6 +1,13 @@
 import Foundation
+import PosteriorCore
 import SwiftUI
+import UIKit
 import WebKit
+
+struct ReaderNoteMark: Equatable, Sendable {
+    let id: UUID
+    let anchor: PostNoteAnchor
+}
 
 struct ReaderWebView: UIViewRepresentable {
     let pageURL: URL
@@ -12,6 +19,10 @@ struct ReaderWebView: UIViewRepresentable {
     var voterSignedIn: Bool = false
     var isVoting: Bool = false
     var onVote: (VoteDirection) -> Void = { _ in }
+    var noteMarks: [ReaderNoteMark] = []
+    var isNoteGestureEnabled = false
+    var onEdgeNote: (PostNoteAnchor?) -> Void = { _ in }
+    var onNoteSelected: (UUID) -> Void = { _ in }
     let onOpenURL: (URL) -> Void
     let onLoadFinished: () -> Void
     let onLoadFailed: () -> Void
@@ -40,8 +51,29 @@ struct ReaderWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        context.coordinator.webView = webView
         context.coordinator.readerFontSize = readerFontSize
+        context.coordinator.noteMarks = noteMarks
+        context.coordinator.isNoteGestureEnabled = isNoteGestureEnabled
+        context.coordinator.onEdgeNote = onEdgeNote
+        context.coordinator.onNoteSelected = onNoteSelected
         configuration.userContentController.add(context.coordinator, name: "posteriorVote")
+        configuration.userContentController.add(context.coordinator, name: "posteriorNotes")
+
+        let edgeGesture = UIScreenEdgePanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleEdgePan(_:))
+        )
+        edgeGesture.edges = .right
+        edgeGesture.maximumNumberOfTouches = 1
+        edgeGesture.cancelsTouchesInView = false
+        edgeGesture.delaysTouchesBegan = false
+        edgeGesture.delaysTouchesEnded = false
+        edgeGesture.delegate = context.coordinator
+        edgeGesture.isEnabled = isNoteGestureEnabled
+        webView.addGestureRecognizer(edgeGesture)
+        context.coordinator.edgeGestureRecognizer = edgeGesture
+
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
@@ -72,6 +104,11 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.voterSignedIn = voterSignedIn
         context.coordinator.isVoting = isVoting
         context.coordinator.onVote = onVote
+        context.coordinator.noteMarks = noteMarks
+        context.coordinator.isNoteGestureEnabled = isNoteGestureEnabled
+        context.coordinator.edgeGestureRecognizer?.isEnabled = isNoteGestureEnabled
+        context.coordinator.onEdgeNote = onEdgeNote
+        context.coordinator.onNoteSelected = onNoteSelected
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
         if context.coordinator.requestID != requestID {
             context.coordinator.load(pageURL, requestID: requestID, in: webView, readAccessURL: readAccessURL)
@@ -79,11 +116,20 @@ struct ReaderWebView: UIViewRepresentable {
         if context.coordinator.didLoad {
             context.coordinator.applyReaderFontSize(to: webView)
             context.coordinator.applyVoteState(to: webView)
+            context.coordinator.applyNoteMarks(to: webView)
         }
     }
 
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.stopLoading()
+        let controller = uiView.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: "posteriorVote")
+        controller.removeScriptMessageHandler(forName: "posteriorNotes")
+        coordinator.teardown()
+    }
+
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         var vote: PostVoteState?
         var voterSignedIn = false
         var isVoting = false
@@ -91,12 +137,20 @@ struct ReaderWebView: UIViewRepresentable {
         var onOpenURL: (URL) -> Void
         var onLoadFinished: () -> Void
         var onLoadFailed: () -> Void
+        var noteMarks: [ReaderNoteMark] = []
+        var isNoteGestureEnabled = false
+        var onEdgeNote: (PostNoteAnchor?) -> Void = { _ in }
+        var onNoteSelected: (UUID) -> Void = { _ in }
+        weak var webView: WKWebView?
+        weak var edgeGestureRecognizer: UIScreenEdgePanGestureRecognizer?
         var requestID: UUID?
         var readerFontSize: Double = 19
         private var loadedPageURL: URL?
         private var navigationGate = ReaderNavigationGate()
         var didLoad = false
         private var lastAppliedScale: Double?
+        private var lastAppliedMarks: [ReaderNoteMark]?
+        private var isCapturingAnchor = false
 
         init(
             vote: PostVoteState?,
@@ -121,6 +175,12 @@ struct ReaderWebView: UIViewRepresentable {
             guard lastAppliedScale != scale else { return }
             let script = "document.documentElement.style.setProperty('--reader-scale', '\(scale)')"
             webView.evaluateJavaScript(script, completionHandler: nil)
+            // A font-size change reflows the article. The saved anchors stay
+            // fixed; only their marker positions are recalculated.
+            webView.evaluateJavaScript(
+                "window.posteriorRefreshNoteMarks && window.posteriorRefreshNoteMarks();",
+                completionHandler: nil
+            )
             lastAppliedScale = scale
         }
 
@@ -135,14 +195,49 @@ struct ReaderWebView: UIViewRepresentable {
             webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
+        func applyNoteMarks(to webView: WKWebView) {
+            if lastAppliedMarks == noteMarks { return }
+            lastAppliedMarks = noteMarks
+
+            let payload = noteMarks.map { mark -> [String: Any] in
+                [
+                    "id": mark.id.uuidString,
+                    "anchor": [
+                        "blockIndex": mark.anchor.blockIndex,
+                        "characterOffset": mark.anchor.characterOffset,
+                        "snippet": mark.anchor.snippet,
+                        "scrollFraction": mark.anchor.scrollFraction,
+                    ],
+                ]
+            }
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else {
+                #if DEBUG
+                OpenLog.stage("web.notes.payload.failed")
+                #endif
+                return
+            }
+            let script = "window.posteriorApplyNotes && window.posteriorApplyNotes(\(json));"
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+
         nonisolated func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard message.name == "posteriorVote", let direction = message.body as? String else { return }
-            Task { @MainActor [weak self] in
-                guard let vote = VoteDirection(rawValue: direction) else { return }
-                self?.onVote(vote)
+            if message.name == "posteriorVote", let direction = message.body as? String {
+                Task { @MainActor [weak self] in
+                    guard let vote = VoteDirection(rawValue: direction) else { return }
+                    self?.onVote(vote)
+                }
+                return
+            }
+            if message.name == "posteriorNotes", let value = message.body as? String,
+               let entryID = UUID(uuidString: value) {
+                Task { @MainActor [weak self] in
+                    self?.onNoteSelected(entryID)
+                }
             }
         }
 
@@ -151,6 +246,8 @@ struct ReaderWebView: UIViewRepresentable {
             self.loadedPageURL = pageURL
             didLoad = false
             lastAppliedScale = nil
+            lastAppliedMarks = nil
+            isCapturingAnchor = false
             #if DEBUG
             OpenLog.stage("web.load exists=\(FileManager.default.fileExists(atPath: pageURL.path))")
             #endif
@@ -209,6 +306,7 @@ struct ReaderWebView: UIViewRepresentable {
             didLoad = true
             applyReaderFontSize(to: webView)
             applyVoteState(to: webView)
+            applyNoteMarks(to: webView)
             onLoadFinished()
         }
 
@@ -237,6 +335,66 @@ struct ReaderWebView: UIViewRepresentable {
             navigationGate.reset()
             guard loadedPageURL != nil else { return }
             onLoadFailed()
+        }
+
+        @objc fileprivate func handleEdgePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+            guard isNoteGestureEnabled, didLoad, recognizer.state == .ended else { return }
+            let view = recognizer.view
+            let width = view?.bounds.width ?? 0
+            let threshold = max(56, min(120, width * 0.28))
+            let translation = recognizer.translation(in: view)
+            guard translation.x <= -threshold,
+                  abs(translation.y) <= max(80, abs(translation.x) * 0.8) else { return }
+            guard let webView else { return }
+            captureReadingAnchor(from: webView)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            isNoteGestureEnabled && didLoad
+        }
+
+        private func captureReadingAnchor(from webView: WKWebView) {
+            guard !isCapturingAnchor else { return }
+            isCapturingAnchor = true
+            let script = "window.posteriorCaptureReadingAnchor ? window.posteriorCaptureReadingAnchor() : null"
+            webView.evaluateJavaScript(script) { [weak self] result, _ in
+                let json = result as? String
+                Task { @MainActor [weak self] in
+                    self?.finishAnchorCapture(json: json)
+                }
+            }
+        }
+
+        private func finishAnchorCapture(json: String?) {
+            isCapturingAnchor = false
+            guard let json,
+                  let data = json.data(using: .utf8),
+                  let anchor = try? JSONDecoder().decode(PostNoteAnchor.self, from: data) else {
+                onEdgeNote(nil)
+                return
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onEdgeNote(anchor)
+        }
+
+        func teardown() {
+            edgeGestureRecognizer?.isEnabled = false
+            if let edgeGestureRecognizer, let view = edgeGestureRecognizer.view {
+                view.removeGestureRecognizer(edgeGestureRecognizer)
+            }
+            edgeGestureRecognizer = nil
+            webView = nil
+            isNoteGestureEnabled = false
+            isCapturingAnchor = false
+            onEdgeNote = { _ in }
+            onNoteSelected = { _ in }
         }
 
         private func openExternal(_ url: URL) {

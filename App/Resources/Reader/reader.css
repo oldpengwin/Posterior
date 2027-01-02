@@ -29,6 +29,9 @@
   --code-bg: rgba(0, 0, 0, 0.045);
   --quote-bg: rgba(95, 155, 101, 0.08);
   --reader-scale: 1;
+  --note-tab: #F1D36F;
+  --note-tab-edge: rgba(82, 61, 5, 0.30);
+  --note-tab-ink: #3D2E05;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -45,6 +48,9 @@
     --highlight: rgba(134, 159, 138, 0.26);
     --code-bg: rgba(255, 255, 255, 0.06);
     --quote-bg: rgba(134, 159, 138, 0.10);
+    --note-tab: #D9BC5D;
+    --note-tab-edge: rgba(36, 26, 0, 0.55);
+    --note-tab-ink: #2D2203;
   }
 }
 
@@ -126,10 +132,77 @@ body {
   color: var(--muted);
 }
 
-.post-body { font-size: calc(19px * var(--reader-scale)); }
+.post-body {
+  position: relative;
+  font-size: calc(19px * var(--reader-scale));
+}
 
 .post-body > :first-child { margin-top: 0; }
 .post-body > :last-child { margin-bottom: 0; }
+/* The absolute note layer is the last child while notes exist; keep the last
+   real block's original spacing so adding notes never moves the vote footer. */
+.post-body > :has(+ .posterior-note-layer) { margin-bottom: 0; }
+
+/* Notes sit in the right margin like paper tabs, never in the reading column.
+   The layer is excluded from the JS block index so positions stay stable when
+   the reader font size changes. */
+.posterior-note-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.posterior-note-tab {
+  position: absolute;
+  right: -18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--note-tab-edge);
+  border-right: 0;
+  border-radius: 7px 0 0 7px;
+  background: linear-gradient(135deg, rgba(255, 247, 197, 0.72), var(--note-tab));
+  color: var(--note-tab-ink);
+  box-shadow: 0 1px 4px rgba(43, 31, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.posterior-note-tab::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  border-top: 7px solid transparent;
+  border-right: 7px solid rgba(86, 63, 4, 0.16);
+}
+
+.posterior-note-tab:active {
+  transform: translateX(-2px);
+}
+
+.posterior-note-tab:focus-visible {
+  outline: 2px solid var(--moss);
+  outline-offset: 2px;
+}
+
+.posterior-note-tab-number {
+  display: block;
+  transform: translateY(-0.5px);
+}
 
 /* Imported EPUB chapters keep the reader theme; the book's own stylesheet is
    never loaded. The mild rule marks chapter boundaries without a page chrome. */

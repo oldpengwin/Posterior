@@ -4,6 +4,7 @@ import SwiftUI
 struct PostDetailView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     let postID: String
     let initialPost: LWPost?
@@ -22,6 +23,10 @@ struct PostDetailView: View {
     @State private var showNarration = false
     @State private var showRSVP = false
     @State private var showNoise = false
+    @State private var notesContext: NotesDrawerContext?
+    @State private var notesSelectedEntryID: UUID?
+    @State private var isOpeningNotes = false
+    @State private var browserRequest: BrowserRequest?
     @State private var detailAlert: DetailAlert?
 
     var body: some View {
@@ -66,7 +71,11 @@ struct PostDetailView: View {
                         voterSignedIn: app.isSignedIn,
                         isVoting: isVoting,
                         onVote: { direction in Task { await vote(direction) } },
-                        onOpenURL: { openURL($0) },
+                        noteMarks: noteMarks,
+                        isNoteGestureEnabled: document?.kind == .post,
+                        onEdgeNote: { anchor in handleEdgeNote(anchor) },
+                        onNoteSelected: { entryID in openNoteFromMark(entryID) },
+                        onOpenURL: { handleReaderURL($0) },
                         onLoadFinished: { pageIsReady = true },
                         onLoadFailed: { webViewFailed = true }
                     )
@@ -92,6 +101,29 @@ struct PostDetailView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if document != nil {
                 audioBar
+            }
+        }
+        .overlay {
+            if let context = notesContext {
+                NotesDrawerOverlay(
+                    context: context,
+                    selectedEntryID: $notesSelectedEntryID,
+                    theme: theme,
+                    onClose: {
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            notesContext = nil
+                            notesSelectedEntryID = nil
+                        }
+                        Task { await app.notes.flush() }
+                    }
+                )
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .move(edge: .trailing).combined(with: .opacity)
+                    )
+                )
+                .zIndex(4)
             }
         }
         .navigationTitle(document?.title ?? "")
@@ -147,14 +179,35 @@ struct PostDetailView: View {
                 NoiseSheet()
             }
         }
+        .fullScreenCover(item: $browserRequest) { request in
+            InAppBrowserView(url: request.url)
+        }
         .task(id: postID) {
             await load()
+        }
+        .task(id: postID) {
+            await app.notes.loadIfNeeded()
         }
         .onChange(of: app.currentUser?.id) { _, _ in
             resetVoteForAccountChange()
         }
+        .onChange(of: app.notes.note(for: postID) == nil) { _, isMissing in
+            guard isMissing, notesContext != nil else { return }
+            withAnimation(.easeOut(duration: 0.18)) {
+                notesContext = nil
+                notesSelectedEntryID = nil
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background else { return }
+            Task { await app.notes.flush() }
+        }
         .onDisappear {
-            if let pageURL {
+            Task { await app.notes.flush() }
+            // A covered reader keeps its materialized page so dismissing the
+            // in-app browser returns to the same loaded article and scroll
+            // position. The page is removed again when the post itself pops.
+            if browserRequest == nil, let pageURL {
                 Task { @MainActor in
                     do {
                         try await app.storage.removePage(at: pageURL)
@@ -184,6 +237,13 @@ struct PostDetailView: View {
 
     private var theme: ForumTheme {
         document?.forum.theme ?? app.selectedForum.theme
+    }
+
+    private var noteMarks: [ReaderNoteMark] {
+        guard let note = app.notes.note(for: postID) else { return [] }
+        return note.orderedEntries.map {
+            ReaderNoteMark(id: $0.id, anchor: $0.anchor)
+        }
     }
 
     private var audioBar: some View {
@@ -226,6 +286,73 @@ struct PostDetailView: View {
         .background(theme.paper)
         .overlay(alignment: .top) {
             Rectangle().fill(theme.hairline).frame(height: 0.5)
+        }
+    }
+
+    private func handleReaderURL(_ url: URL) {
+        switch url.scheme?.lowercased() ?? "" {
+        case "http", "https":
+            browserRequest = BrowserRequest(url: url)
+        case "mailto":
+            openURL(url)
+        default:
+            break
+        }
+    }
+
+    private func handleEdgeNote(_ anchor: PostNoteAnchor?) {
+        guard let anchor else {
+            detailAlert = DetailAlert(
+                title: "Couldn’t find your place",
+                message: "The reading position couldn’t be read. Try the pull again."
+            )
+            return
+        }
+        openNotesDrawer(at: anchor)
+    }
+
+    private func openNotesDrawer(at anchor: PostNoteAnchor) {
+        guard let document, notesContext == nil, !isOpeningNotes else { return }
+        isOpeningNotes = true
+
+        Task {
+            defer { isOpeningNotes = false }
+            let selected = await app.notes.openOrCreateNote(
+                postID: postID,
+                title: document.title,
+                sourceURL: document.sourceURL,
+                forumName: document.forum.title,
+                anchor: anchor
+            )
+            guard let selected else {
+                detailAlert = DetailAlert(
+                    title: "Couldn’t open notes",
+                    message: app.notes.errorMessage ?? "Your notes aren’t available on this device right now."
+                )
+                return
+            }
+            guard notesContext == nil else { return }
+            withAnimation(.easeOut(duration: 0.24)) {
+                notesSelectedEntryID = selected
+                notesContext = NotesDrawerContext(
+                    postID: postID,
+                    capturedAnchor: anchor
+                )
+            }
+        }
+    }
+
+    private func openNoteFromMark(_ entryID: UUID) {
+        guard notesContext == nil,
+              let note = app.notes.note(for: postID),
+              let entry = note.entry(withID: entryID) else { return }
+        app.notes.selectEntry(postID: postID, entryID: entryID)
+        withAnimation(.easeOut(duration: 0.24)) {
+            notesSelectedEntryID = entryID
+            notesContext = NotesDrawerContext(
+                postID: postID,
+                capturedAnchor: entry.anchor
+            )
         }
     }
 
@@ -317,8 +444,9 @@ struct PostDetailView: View {
             OpenLog.stage("load.sanitize.begin")
             #endif
 
+            let baseURL = app.selectedForum.baseURL
             let content = try await Task.detached(priority: .userInitiated) {
-                try HTMLProcessor.sanitizeAndExtract(rawHTML)
+                try HTMLProcessor.sanitizeAndExtract(rawHTML, baseURL: baseURL)
             }.value
             #if DEBUG
             OpenLog.stage("load.sanitize.end")
@@ -462,6 +590,11 @@ private struct DetailAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+}
+
+private struct BrowserRequest: Identifiable {
+    let id = UUID()
+    let url: URL
 }
 
 private struct BookmarkMenu: View {
