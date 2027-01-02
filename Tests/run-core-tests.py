@@ -10,7 +10,16 @@ PACKAGE = ROOT / "Packages" / "PosteriorCore"
 
 
 def main() -> int:
-    return subprocess.call(["swift", "test", "--package-path", str(PACKAGE)])
+    # The core suite is XCTest-only. On the Windows Swift toolchain an empty
+    # Swift Testing run makes `swift test` exit 1 even when every XCTest passes;
+    # disabling that empty runner keeps the exit code meaningful.
+    return subprocess.call([
+        "swift",
+        "test",
+        "--disable-swift-testing",
+        "--package-path",
+        str(PACKAGE),
+    ])
 
 
 if __name__ == "__main__":
