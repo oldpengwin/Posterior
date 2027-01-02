@@ -115,14 +115,31 @@ final class AppEnvironment {
     }
 
     func bootstrap() async {
+        #if DEBUG
+        OpenLog.stage("bootstrap.start")
+        #endif
         guard !didBootstrap else { return }
         didBootstrap = true
         isRestoringSession = true
-        defer { isRestoringSession = false }
+        defer {
+            #if DEBUG
+            OpenLog.stage("bootstrap.end")
+            #endif
+            isRestoringSession = false
+        }
 
         do {
+            #if DEBUG
+            OpenLog.stage("bootstrap.prepare.begin")
+            #endif
             try await storage.prepare()
+            #if DEBUG
+            OpenLog.stage("bootstrap.prepare.end")
+            #endif
             await library.load()
+            #if DEBUG
+            OpenLog.stage("bootstrap.library.end")
+            #endif
             readerError = nil
         } catch {
             if let error = error as? ReaderStorageError {
@@ -141,7 +158,13 @@ final class AppEnvironment {
         }
 
         do {
+            #if DEBUG
+            OpenLog.stage("bootstrap.restoreToken.begin")
+            #endif
             let hasToken = try await api.restoreToken()
+            #if DEBUG
+            OpenLog.stage("bootstrap.restoreToken.end hasToken=\(hasToken)")
+            #endif
             guard hasToken else {
                 currentUser = nil
                 clearCachedUser(selectedForum)

@@ -67,16 +67,25 @@ actor ReaderStorage {
     private var draftsRoot: URL { supportRoot.appendingPathComponent("Drafts", isDirectory: true) }
 
     func prepare() throws {
+        #if DEBUG
+        OpenLog.stage("storage.prepare.start")
+        #endif
         for directory in [supportRoot, readerRoot, assetsRoot, offlineRoot, pagesRoot, stagingRoot, cacheRoot, draftsRoot] {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         try installReaderAssets()
         try cleanupTransientFiles()
+        #if DEBUG
+        OpenLog.stage("storage.prepare.end")
+        #endif
     }
 
     // MARK: - Reader assets
 
     private func installReaderAssets() throws {
+        #if DEBUG
+        OpenLog.stage("storage.install.start")
+        #endif
         let version = [
             Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
@@ -85,9 +94,15 @@ actor ReaderStorage {
         let installed = (try? String(contentsOf: marker, encoding: .utf8)) ?? ""
         let entry = assetsRoot.appendingPathComponent("reader.css")
         if installed == version, fileManager.fileExists(atPath: entry.path) {
+            #if DEBUG
+            OpenLog.stage("storage.install.skipped")
+            #endif
             return
         }
 
+        #if DEBUG
+        OpenLog.stage("storage.install.copy.begin")
+        #endif
         guard let source = Bundle.main.url(forResource: "Reader", withExtension: nil) else {
             throw ReaderStorageError.missingReaderAssets
         }
@@ -106,6 +121,9 @@ actor ReaderStorage {
         }
 
         try Data(version.utf8).write(to: marker, options: .atomic)
+        #if DEBUG
+        OpenLog.stage("storage.install.copy.end")
+        #endif
     }
 
     // MARK: - Bookkeeping
