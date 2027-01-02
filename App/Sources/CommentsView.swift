@@ -12,6 +12,7 @@ struct CommentsView: View {
 
     @State private var pageURL: URL?
     @State private var pageRequestID = UUID()
+    @State private var pageIsReady = false
     @State private var isLoading = true
     @State private var isEmpty = false
     @State private var errorMessage: String?
@@ -46,19 +47,37 @@ struct CommentsView: View {
                 } actions: {
                     Button("Try Again") {
                         webViewFailed = false
+                        pageIsReady = false
                         pageRequestID = UUID()
                     }
                     .buttonStyle(.bordered)
                 }
             } else if let pageURL {
-                ReaderWebView(
-                    pageURL: pageURL,
-                    readAccessURL: app.storage.readerRoot,
-                    requestID: pageRequestID,
-                    backgroundColor: forum.theme.page,
-                    onOpenURL: { openURL($0) },
-                    onLoadFailed: { webViewFailed = true }
-                )
+                ZStack {
+                    ReaderWebView(
+                        pageURL: pageURL,
+                        readAccessURL: app.storage.readerRoot,
+                        requestID: pageRequestID,
+                        backgroundColor: forum.theme.page,
+                        onOpenURL: { openURL($0) },
+                        onLoadFinished: { pageIsReady = true },
+                        onLoadFailed: { webViewFailed = true }
+                    )
+                    .background(forum.theme.page)
+
+                    if !pageIsReady {
+                        VStack(spacing: 10) {
+                            ProgressView()
+                            Text("Loading comments")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.lwTextSecondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(forum.theme.page)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("commentsLoading")
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -98,6 +117,7 @@ struct CommentsView: View {
         errorMessage = nil
         isEmpty = false
         webViewFailed = false
+        pageIsReady = false
         pageURL = nil
 
         do {

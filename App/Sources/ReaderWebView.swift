@@ -8,10 +8,15 @@ struct ReaderWebView: UIViewRepresentable {
     let requestID: UUID
     let backgroundColor: Color
     let onOpenURL: (URL) -> Void
+    let onLoadFinished: () -> Void
     let onLoadFailed: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onOpenURL: onOpenURL, onLoadFailed: onLoadFailed)
+        Coordinator(
+            onOpenURL: onOpenURL,
+            onLoadFinished: onLoadFinished,
+            onLoadFailed: onLoadFailed
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -49,6 +54,7 @@ struct ReaderWebView: UIViewRepresentable {
         OpenLog.stage("web.update")
         #endif
         context.coordinator.onOpenURL = onOpenURL
+        context.coordinator.onLoadFinished = onLoadFinished
         context.coordinator.onLoadFailed = onLoadFailed
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
         if context.coordinator.requestID != requestID {
@@ -59,12 +65,18 @@ struct ReaderWebView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         var onOpenURL: (URL) -> Void
+        var onLoadFinished: () -> Void
         var onLoadFailed: () -> Void
         var requestID: UUID?
         private var loadedPageURL: URL?
 
-        init(onOpenURL: @escaping (URL) -> Void, onLoadFailed: @escaping () -> Void) {
+        init(
+            onOpenURL: @escaping (URL) -> Void,
+            onLoadFinished: @escaping () -> Void,
+            onLoadFailed: @escaping () -> Void
+        ) {
             self.onOpenURL = onOpenURL
+            self.onLoadFinished = onLoadFinished
             self.onLoadFailed = onLoadFailed
         }
 
@@ -121,6 +133,7 @@ struct ReaderWebView: UIViewRepresentable {
             #if DEBUG
             OpenLog.stage("web.didFinish")
             #endif
+            onLoadFinished()
         }
 
         func webView(
@@ -137,6 +150,14 @@ struct ReaderWebView: UIViewRepresentable {
             withError error: Error
         ) {
             report(error)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            #if DEBUG
+            OpenLog.stage("web.terminated")
+            #endif
+            guard loadedPageURL != nil else { return }
+            onLoadFailed()
         }
 
         private func openExternal(_ url: URL) {

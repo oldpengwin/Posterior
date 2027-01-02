@@ -32,7 +32,22 @@ final class ScreenshotTests: XCTestCase {
         post.tap()
         let listen = app.buttons["Listen to this post"]
         XCTAssertTrue(listen.waitForExistence(timeout: 120), "article did not load")
+        let loadingArticle = app.descendants(matching: .any)
+            .matching(identifier: "articleLoading")
+            .firstMatch
+        if loadingArticle.waitForExistence(timeout: 5) {
+            let finishedLoading = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"),
+                object: loadingArticle
+            )
+            XCTAssertEqual(
+                XCTWaiter().wait(for: [finishedLoading], timeout: 120),
+                .completed,
+                "article did not finish loading"
+            )
+        }
         _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
         capture("04-article")
         listen.tap()
         XCTAssertTrue(app.navigationBars["Now Playing"].waitForExistence(timeout: 20), "narration did not open")

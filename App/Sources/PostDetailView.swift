@@ -11,6 +11,7 @@ struct PostDetailView: View {
     @State private var document: ReaderDocument?
     @State private var pageURL: URL?
     @State private var pageRequestID = UUID()
+    @State private var pageIsReady = false
     @State private var isLoading = true
     @State private var loadError: String?
     @State private var webViewFailed = false
@@ -46,20 +47,37 @@ struct PostDetailView: View {
                 } actions: {
                     Button("Try Again") {
                         webViewFailed = false
+                        pageIsReady = false
                         pageRequestID = UUID()
                     }
                     .buttonStyle(.bordered)
                 }
             } else if let pageURL {
-                ReaderWebView(
-                    pageURL: pageURL,
-                    readAccessURL: app.storage.readerRoot,
-                    requestID: pageRequestID,
-                    backgroundColor: theme.page,
-                    onOpenURL: { openURL($0) },
-                    onLoadFailed: { webViewFailed = true }
-                )
-                .background(theme.page)
+                ZStack {
+                    ReaderWebView(
+                        pageURL: pageURL,
+                        readAccessURL: app.storage.readerRoot,
+                        requestID: pageRequestID,
+                        backgroundColor: theme.page,
+                        onOpenURL: { openURL($0) },
+                        onLoadFinished: { pageIsReady = true },
+                        onLoadFailed: { webViewFailed = true }
+                    )
+                    .background(theme.page)
+
+                    if !pageIsReady {
+                        VStack(spacing: 10) {
+                            ProgressView()
+                            Text("Loading article")
+                                .font(.subheadline)
+                                .foregroundStyle(theme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(theme.page)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("articleLoading")
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -223,6 +241,7 @@ struct PostDetailView: View {
         isLoading = true
         loadError = nil
         webViewFailed = false
+        pageIsReady = false
         document = nil
         pageURL = nil
 
