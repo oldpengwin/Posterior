@@ -106,6 +106,18 @@ enum AppTypography {
 
     /// Long-form reading text. The serif is the readable default; OpenDyslexic
     /// replaces it when the reader has asked for it.
+    static func ui(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+        if dyslexiaEnabled {
+            let bold = weight == .bold || weight == .semibold
+            return .custom(
+                bold ? "OpenDyslexic-Bold" : "OpenDyslexic-Regular",
+                size: size(for: style),
+                relativeTo: style
+            )
+        }
+        return .system(style, weight: weight)
+    }
+
     static func reading(size: CGFloat, weight: Font.Weight = .regular) -> Font {
         if dyslexiaEnabled {
             let bold = weight == .bold || weight == .semibold

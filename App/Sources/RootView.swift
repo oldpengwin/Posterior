@@ -71,5 +71,9 @@ struct RootView: View {
             }
         }
         .tabViewStyle(.automatic)
+        // Reading-face switches must reach the app chrome as well as the
+        // WKWebView/narration surfaces. Rebuilding the tab content applies the
+        // OpenDyslexic Font values throughout without touching the selection.
+        .id(app.settings.dyslexiaMode)
     }
 }

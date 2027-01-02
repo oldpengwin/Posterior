@@ -15,6 +15,8 @@ struct ReaderWebView: UIViewRepresentable {
     let requestID: UUID
     let backgroundColor: Color
     let readerFontSize: Double
+    var isDyslexiaEnabled = false
+    var readerLineSpacing: Double = 1.65
     var vote: PostVoteState? = nil
     var voterSignedIn: Bool = false
     var isVoting: Bool = false
@@ -53,6 +55,8 @@ struct ReaderWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
         context.coordinator.readerFontSize = readerFontSize
+        context.coordinator.isDyslexiaEnabled = isDyslexiaEnabled
+        context.coordinator.readerLineSpacing = readerLineSpacing
         context.coordinator.noteMarks = noteMarks
         context.coordinator.isNoteGestureEnabled = isNoteGestureEnabled
         context.coordinator.onEdgeNote = onEdgeNote
@@ -100,6 +104,8 @@ struct ReaderWebView: UIViewRepresentable {
         context.coordinator.onLoadFinished = onLoadFinished
         context.coordinator.onLoadFailed = onLoadFailed
         context.coordinator.readerFontSize = readerFontSize
+        context.coordinator.isDyslexiaEnabled = isDyslexiaEnabled
+        context.coordinator.readerLineSpacing = readerLineSpacing
         context.coordinator.vote = vote
         context.coordinator.voterSignedIn = voterSignedIn
         context.coordinator.isVoting = isVoting
@@ -115,6 +121,7 @@ struct ReaderWebView: UIViewRepresentable {
         }
         if context.coordinator.didLoad {
             context.coordinator.applyReaderFontSize(to: webView)
+            context.coordinator.applyReaderTypography(to: webView)
             context.coordinator.applyVoteState(to: webView)
             context.coordinator.applyNoteMarks(to: webView)
         }
@@ -145,6 +152,8 @@ struct ReaderWebView: UIViewRepresentable {
         weak var edgeGestureRecognizer: UIScreenEdgePanGestureRecognizer?
         var requestID: UUID?
         var readerFontSize: Double = 19
+        var isDyslexiaEnabled = false
+        var readerLineSpacing: Double = 1.65
         private var loadedPageURL: URL?
         private var navigationGate = ReaderNavigationGate()
         var didLoad = false
@@ -182,6 +191,16 @@ struct ReaderWebView: UIViewRepresentable {
                 completionHandler: nil
             )
             lastAppliedScale = scale
+        }
+
+        func applyReaderTypography(to webView: WKWebView) {
+            let lineHeight = String(format: "%.3f", min(max(readerLineSpacing, 1.1), 2.6))
+            let script = """
+            document.documentElement.style.setProperty('--reader-line-height', '\(lineHeight)');
+            document.body.classList.toggle('dyslexia', \(isDyslexiaEnabled ? "true" : "false"));
+            window.posteriorRefreshNoteMarks && window.posteriorRefreshNoteMarks();
+            """
+            webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
         func applyVoteState(to webView: WKWebView) {
@@ -305,6 +324,7 @@ struct ReaderWebView: UIViewRepresentable {
             #endif
             didLoad = true
             applyReaderFontSize(to: webView)
+            applyReaderTypography(to: webView)
             applyVoteState(to: webView)
             applyNoteMarks(to: webView)
             onLoadFinished()

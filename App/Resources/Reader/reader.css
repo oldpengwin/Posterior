@@ -14,6 +14,38 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "OpenDyslexic";
+  src: url("fonts/OpenDyslexic-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "OpenDyslexic";
+  src: url("fonts/OpenDyslexic-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "OpenDyslexic";
+  src: url("fonts/OpenDyslexic-Italic.otf") format("opentype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "OpenDyslexic";
+  src: url("fonts/OpenDyslexic-BoldItalic.otf") format("opentype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light dark;
   --bg: #F8F4EE;
@@ -29,6 +61,7 @@
   --code-bg: rgba(0, 0, 0, 0.045);
   --quote-bg: rgba(95, 155, 101, 0.08);
   --reader-scale: 1;
+  --reader-line-height: 1.65;
   --note-tab: #F1D36F;
   --note-tab-edge: rgba(82, 61, 5, 0.30);
   --note-tab-ink: #3D2E05;
@@ -67,7 +100,7 @@ html, body {
 body {
   font-family: ui-serif, "New York", "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
   font-size: calc(19px * var(--reader-scale));
-  line-height: 1.65;
+  line-height: var(--reader-line-height);
   font-kerning: normal;
   -webkit-font-smoothing: antialiased;
   overflow-wrap: break-word;
@@ -554,6 +587,17 @@ body.forum-alignmentForum {
     --code-bg: rgba(255, 255, 255, 0.06);
     --quote-bg: rgba(166, 171, 255, 0.08);
   }
+}
+
+/* Dyslexia mode: every reading face, including headings, notes, captions and
+   code, uses the official OpenDyslexic family. */
+body.dyslexia,
+body.dyslexia * {
+  font-family: "OpenDyslexic", "Comic Sans MS", sans-serif !important;
+}
+
+body.dyslexia {
+  letter-spacing: 0.01em;
 }
 
 @media (prefers-reduced-motion: reduce) {

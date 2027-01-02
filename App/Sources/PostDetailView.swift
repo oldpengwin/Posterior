@@ -27,6 +27,7 @@ struct PostDetailView: View {
     @State private var notesSelectedEntryID: UUID?
     @State private var isOpeningNotes = false
     @State private var browserRequest: BrowserRequest?
+    @State private var focusBandTop: CGFloat = 140
     @State private var detailAlert: DetailAlert?
 
     var body: some View {
@@ -67,6 +68,8 @@ struct PostDetailView: View {
                         requestID: pageRequestID,
                         backgroundColor: theme.page,
                         readerFontSize: app.settings.readerFontSize,
+                        isDyslexiaEnabled: app.settings.dyslexiaMode,
+                        readerLineSpacing: app.settings.readerLineSpacing,
                         vote: postVote,
                         voterSignedIn: app.isSignedIn,
                         isVoting: isVoting,
@@ -92,6 +95,17 @@ struct PostDetailView: View {
                         .background(theme.page)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("articleLoading")
+                    }
+
+                    if app.settings.focusLineEnabled, pageIsReady {
+                        FocusLineOverlay(
+                            bandTop: $focusBandTop,
+                            lineHeight: max(
+                                18,
+                                app.settings.readerFontSize * app.settings.readerLineSpacing
+                            ),
+                            theme: theme
+                        )
                     }
                 }
             }

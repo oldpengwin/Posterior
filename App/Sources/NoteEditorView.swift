@@ -452,14 +452,14 @@ struct NoteComposerView: View {
             ZStack(alignment: .topLeading) {
                 if textBinding.wrappedValue.isEmpty {
                     Text("Write your note here…")
-                        .font(.body)
+                        .font(AppTypography.ui(.body))
                         .foregroundStyle(theme.textSecondary.opacity(0.72))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 8)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: textBinding)
-                    .font(.body)
+                    .font(AppTypography.ui(.body))
                     .foregroundStyle(theme.textPrimary)
                     .scrollContentBackground(.hidden)
                     .background(Color.clear)

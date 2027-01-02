@@ -10,7 +10,7 @@ struct NotesTabView: View {
         Group {
             if app.notes.isLoading, app.notes.notes.isEmpty {
                 ProgressView("Opening your notes")
-                    .font(.subheadline)
+                    .font(AppTypography.ui(.subheadline))
                     .foregroundStyle(Color.lwTextSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if app.notes.notes.isEmpty {
@@ -178,7 +178,7 @@ struct NoteDetailView: View {
         Group {
             if !app.notes.isLoaded {
                 ProgressView("Opening note")
-                    .font(.subheadline)
+                    .font(AppTypography.ui(.subheadline))
                     .foregroundStyle(theme.textSecondary)
             } else if note != nil {
                 NoteComposerView(
