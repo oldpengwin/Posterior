@@ -76,6 +76,7 @@ struct ReaderWebView: UIViewRepresentable {
         var requestID: UUID?
         var readerFontSize: Double = 19
         private var loadedPageURL: URL?
+        private var navigationGate = ReaderNavigationGate()
         var didLoad = false
         private var lastAppliedScale: Double?
 
@@ -105,7 +106,11 @@ struct ReaderWebView: UIViewRepresentable {
             #if DEBUG
             OpenLog.stage("web.load exists=\(FileManager.default.fileExists(atPath: pageURL.path))")
             #endif
-            webView.loadFileURL(pageURL, allowingReadAccessTo: readAccessURL)
+            if let navigation = webView.loadFileURL(pageURL, allowingReadAccessTo: readAccessURL) {
+                navigationGate.begin(navigation)
+            } else {
+                navigationGate.reset()
+            }
             #if DEBUG
             OpenLog.stage("web.load.returned")
             #endif
@@ -149,6 +154,7 @@ struct ReaderWebView: UIViewRepresentable {
             _ webView: WKWebView,
             didFinish navigation: WKNavigation!
         ) {
+            guard let navigation, navigationGate.finish(navigation) else { return }
             #if DEBUG
             OpenLog.stage("web.didFinish")
             #endif
@@ -162,6 +168,7 @@ struct ReaderWebView: UIViewRepresentable {
             didFail navigation: WKNavigation!,
             withError error: Error
         ) {
+            guard let navigation, navigationGate.finish(navigation) else { return }
             report(error)
         }
 
@@ -170,6 +177,7 @@ struct ReaderWebView: UIViewRepresentable {
             didFailProvisionalNavigation navigation: WKNavigation!,
             withError error: Error
         ) {
+            guard let navigation, navigationGate.finish(navigation) else { return }
             report(error)
         }
 
@@ -177,6 +185,7 @@ struct ReaderWebView: UIViewRepresentable {
             #if DEBUG
             OpenLog.stage("web.terminated")
             #endif
+            navigationGate.reset()
             guard loadedPageURL != nil else { return }
             onLoadFailed()
         }

@@ -52,6 +52,29 @@ final class NarrationTimelineTests: XCTestCase {
     }
 }
 
+final class ReaderNavigationGateTests: XCTestCase {
+    func testLateCallbackFromReplacedNavigationIsIgnored() {
+        let first = NSObject()
+        let second = NSObject()
+        var gate = ReaderNavigationGate()
+        gate.begin(first)
+        XCTAssertTrue(gate.accepts(first))
+        gate.begin(second)
+        XCTAssertFalse(gate.finish(first))
+        XCTAssertTrue(gate.accepts(second))
+        XCTAssertTrue(gate.finish(second))
+        XCTAssertFalse(gate.finish(second))
+    }
+
+    func testResetRejectsThePendingNavigation() {
+        let navigation = NSObject()
+        var gate = ReaderNavigationGate()
+        gate.begin(navigation)
+        gate.reset()
+        XCTAssertFalse(gate.accepts(navigation))
+    }
+}
+
 final class CommentTreeTests: XCTestCase {
     func testCommentsKeepNestedBranches() throws {
         let json = """
