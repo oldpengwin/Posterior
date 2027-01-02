@@ -46,7 +46,7 @@ final class ScreenshotTests: XCTestCase {
                 "article did not finish loading"
             )
         }
-        _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "article web view missing")
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         capture("04-article")
         listen.tap()
@@ -58,6 +58,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 15), "library did not appear")
         capture("06-library")
         selectTab("You", app: app)
+        XCTAssertTrue(app.navigationBars["You"].waitForExistence(timeout: 15), "you did not appear")
         capture("07-you")
     }
 
@@ -74,11 +75,20 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func waitForFeed(_ button: XCUIElement, app: XCUIApplication) {
         XCTAssertTrue(button.waitForExistence(timeout: 10), "forum tab missing")
-        let deadline = Date().addingTimeInterval(45)
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
+        let deadline = Date().addingTimeInterval(90)
+        var lastRetry = Date.distantPast
         while Date() < deadline {
-            if button.isSelected && !app.activityIndicators.firstMatch.exists { break }
+            if button.isSelected && rows.exists { break }
+            let retry = app.buttons["Try Again"]
+            if retry.exists, Date().timeIntervalSince(lastRetry) > 10 {
+                retry.tap()
+                lastRetry = Date()
+            }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
+        XCTAssertTrue(button.isSelected, "\(button.label) tab did not select")
+        XCTAssertTrue(rows.exists, "\(button.label) feed did not load")
         RunLoop.current.run(until: Date().addingTimeInterval(2))
     }
 
