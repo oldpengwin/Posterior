@@ -290,6 +290,7 @@ struct PostDetailView: View {
                 document = stored
                 pageURL = page
                 pageRequestID = UUID()
+                refreshVoteStateIfNeeded()
                 #if DEBUG
                 OpenLog.stage("load.saved.finish")
                 #endif
@@ -303,12 +304,14 @@ struct PostDetailView: View {
 
             let post: LWPost
             let rawHTML: String
+            var usedCachedPost = false
             #if DEBUG
             OpenLog.stage("load.fetch.begin")
             #endif
             if let initialPost, let html = initialPost.contents?.html {
                 post = initialPost
                 rawHTML = html
+                usedCachedPost = true
             } else {
                 post = try await app.api.post(id: postID)
                 rawHTML = post.contents?.html ?? ""
@@ -337,6 +340,9 @@ struct PostDetailView: View {
             document = readerDocument
             pageURL = page
             pageRequestID = UUID()
+            if usedCachedPost {
+                refreshVoteStateIfNeeded()
+            }
             #if DEBUG
             OpenLog.stage("load.state.set")
             #endif
@@ -383,6 +389,25 @@ struct PostDetailView: View {
                 title: "Couldn’t remove the offline copy",
                 message: app.library.errorMessage ?? "The saved copy could not be removed."
             )
+        }
+    }
+
+    private func refreshVoteStateIfNeeded() {
+        guard app.isSignedIn,
+              document?.kind == .post,
+              !isVoting,
+              let expected = postVote,
+              let id = document?.id else { return }
+        Task {
+            do {
+                let fresh = try await app.api.postVoteState(id: id)
+                guard document?.id == id, postVote == expected else { return }
+                postVote = fresh
+            } catch {
+                #if DEBUG
+                OpenLog.stage("vote.refresh.failed \(postID)")
+                #endif
+            }
         }
     }
 

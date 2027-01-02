@@ -281,6 +281,36 @@ actor ForumAPI {
         )
     }
 
+    /// Lightweight freshness check for a post opened from a cached feed row or
+    /// an offline copy. It avoids re-downloading the article content just to
+    /// know the signed-in reader's current vote.
+    func postVoteState(id: String) async throws -> PostVoteState {
+        struct Variables: Encodable {
+            let id: String
+        }
+        struct Document: Decodable {
+            let baseScore: Double?
+            let currentUserVote: String?
+        }
+        struct Result: Decodable {
+            let result: Document?
+        }
+        struct Payload: Decodable {
+            let post: Result?
+        }
+        let payload: Payload = try await execute(
+            query: ForumAPI.postVoteStateQuery,
+            variables: Variables(id: id),
+            attachToken: true,
+            requiresAuthentication: false
+        )
+        guard let document = payload.post?.result else { throw APIError.notFound }
+        return PostVoteState(
+            score: document.baseScore ?? 0,
+            currentUserVote: document.currentUserVote
+        )
+    }
+
     func userProfile(slug: String) async throws -> LWUser {
         struct Variables: Encodable {
             let slug: String
@@ -821,6 +851,18 @@ actor ForumAPI {
     }
     """
 
+    private static let postVoteStateQuery = """
+    query PostVoteState($id: String!) {
+      post(input: { selector: { _id: $id } }, allowNull: true) {
+        result {
+          _id
+          baseScore
+          currentUserVote
+        }
+      }
+    }
+    """
+
     private static let commentsQuery = """
     query Comments($postId: String!, $limit: Int!) {
       comments(input: {
@@ -843,7 +885,6 @@ actor ForumAPI {
             slug
           }
           baseScore
-          currentUserVote
           postedAt
         }
       }

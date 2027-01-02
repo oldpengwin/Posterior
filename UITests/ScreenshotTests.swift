@@ -67,15 +67,28 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
+    private func forumMenu(_ app: XCUIApplication) -> XCUIElement {
+        let byIdentifier = app.buttons["forumMenu"]
+        if byIdentifier.exists {
+            return byIdentifier
+        }
+        return app.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH[c] 'Forum:'"))
+            .firstMatch
+    }
+
+    @MainActor
     private func selectForum(_ title: String, id: String, app: XCUIApplication) {
-        let menu = app.buttons["forumMenu"]
+        let menu = forumMenu(app)
         XCTAssertTrue(menu.waitForExistence(timeout: 10), "forum menu missing")
         menu.tap()
         let option = app.buttons["forum-option-\(id)"]
         if option.waitForExistence(timeout: 8) {
             option.tap()
+        } else if app.buttons[title].firstMatch.waitForExistence(timeout: 5) {
+            app.buttons[title].firstMatch.tap()
         } else {
-            let fallback = app.buttons[title].firstMatch
+            let fallback = app.menuItems[title].firstMatch
             XCTAssertTrue(fallback.waitForExistence(timeout: 8), "\(title) option missing")
             fallback.tap()
         }
@@ -84,12 +97,12 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor
     private func waitForFeed(title: String, app: XCUIApplication) {
-        let menu = app.buttons["forumMenu"]
+        let menu = forumMenu(app)
         let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'points'")).firstMatch
         let deadline = Date().addingTimeInterval(90)
         var lastRetry = Date.distantPast
         while Date() < deadline {
-            if menu.label == "Forum: \(title)", rows.exists { break }
+            if menu.label.contains("Forum: \(title)"), rows.exists { break }
             let retry = app.buttons["Try Again"]
             if retry.exists, Date().timeIntervalSince(lastRetry) > 10 {
                 retry.tap()
@@ -97,7 +110,7 @@ final class ScreenshotTests: XCTestCase {
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
-        XCTAssertEqual(menu.label, "Forum: \(title)", "\(title) did not select")
+        XCTAssertTrue(menu.label.contains("Forum: \(title)"), "\(title) did not select: \(menu.label)")
         XCTAssertTrue(rows.exists, "\(title) feed did not load")
         RunLoop.current.run(until: Date().addingTimeInterval(2))
     }

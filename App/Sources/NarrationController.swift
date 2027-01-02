@@ -153,10 +153,13 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     }
 
     func play() {
-        guard let audioPlayer, !isPreparing else {
-            errorMessage = "Narration is not ready yet."
+        guard let audioPlayer else {
+            if !isPreparing {
+                errorMessage = "Narration is not ready yet."
+            }
             return
         }
+        guard !isPreparing else { return }
         if isSpeaking { return }
 
         if isFinished || audioPlayer.currentTime >= max(0, audioPlayer.duration - 0.05) {

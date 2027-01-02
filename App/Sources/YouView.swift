@@ -163,7 +163,7 @@ struct YouView: View {
 
             Section {
                 Link("Source Code", destination: URL(string: "https://github.com/oldpengwin/Posterior")!)
-                Text("Version 0.1.0")
+                Text("Version 1.0")
                     .foregroundStyle(Color.lwTextSecondary)
                 Text("Made by Frost. Independent of LessWrong, EA Forum, Alignment Forum, and Hacker News.")
                     .font(.footnote)

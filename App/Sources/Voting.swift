@@ -100,7 +100,7 @@ struct PostVoteBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(direction == .up ? "Upvote" : "Downvote")
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityAddTraits(active ? .isSelected : AccessibilityTraits())
         .disabled(isVoting)
     }
 }

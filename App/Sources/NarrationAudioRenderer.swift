@@ -70,8 +70,9 @@ private final class NarrationRenderRun: @unchecked Sendable {
 
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = NarrationVoiceCatalog.resolve(identifier: voiceIdentifier)
+        let scaledRate = AVSpeechUtteranceDefaultSpeechRate * Float(speed)
         utterance.rate = min(
-            max(AVSpeechUtteranceDefaultSpeechRate * speed, AVSpeechUtteranceMinimumSpeechRate),
+            max(scaledRate, AVSpeechUtteranceMinimumSpeechRate),
             AVSpeechUtteranceMaximumSpeechRate
         )
         utterance.pitchMultiplier = Float(min(max(pitch, 0.85), 1.15))
@@ -92,42 +93,41 @@ private final class NarrationRenderRun: @unchecked Sendable {
 
     private func receive(_ buffer: AVAudioBuffer) {
         guard let pcm = buffer as? AVAudioPCMBuffer else {
-            _ = lock.withLock { takeContinuation() }.map {
-                finish($0, with: .failure(CocoaError(.fileReadCorruptFile)))
+            let continuation = lock.withLock { takeContinuation() }
+            if let continuation {
+                finish(continuation, with: .failure(CocoaError(.fileReadCorruptFile)))
             }
             return
         }
 
-        if pcm.frameLength == 0 {
-            let ending = lock.withLock { () -> (CheckedContinuation<RenderedNarration, Error>?, Result<RenderedNarration, Error>)? in
-                guard let continuation = takeContinuation() else { return nil }
-                guard file != nil, let format, totalFrames > 0 else {
-                    return (continuation, .failure(CocoaError(.fileNoSuchFile)))
+        let ending: (
+            CheckedContinuation<RenderedNarration, Error>,
+            Result<RenderedNarration, Error>
+        )? = lock.withLock {
+            guard continuation != nil else { return nil }
+            if pcm.frameLength == 0 {
+                let outcome: Result<RenderedNarration, Error>
+                if file != nil, let format, totalFrames > 0 {
+                    outcome = .success(RenderedNarration(
+                        fileURL: url,
+                        duration: Double(totalFrames) / format.sampleRate
+                    ))
+                } else {
+                    outcome = .failure(CocoaError(.fileNoSuchFile))
                 }
-                let duration = Double(totalFrames) / format.sampleRate
-                let result = RenderedNarration(fileURL: url, duration: duration)
-                return (continuation, .success(result))
+                guard let continuation = takeContinuation() else { return nil }
+                return (continuation, outcome)
             }
-            if let (continuation, outcome) = ending {
-                finish(continuation, with: outcome)
-            }
-            return
-        }
-
-        let failure: Error? = lock.withLock {
-            if isCancelled { return CancellationError() }
             do {
                 try write(pcm)
                 return nil
             } catch {
-                return error
+                guard let continuation = takeContinuation() else { return nil }
+                return (continuation, .failure(error))
             }
         }
-        if let failure {
-            let continuation = lock.withLock { takeContinuation() }
-            if let continuation {
-                finish(continuation, with: .failure(failure))
-            }
+        if let (continuation, outcome) = ending {
+            finish(continuation, with: outcome)
         }
     }
 
