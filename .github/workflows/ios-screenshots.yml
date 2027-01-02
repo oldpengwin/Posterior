@@ -42,9 +42,9 @@ jobs:
         run: xcodegen generate
 
       - name: Capture iPhone and iPad screenshots
-        timeout-minutes: 35
+        timeout-minutes: 60
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p build
           capture() {
             local label="$1"
@@ -73,9 +73,23 @@ jobs:
               -default-test-execution-time-allowance 300 \
               -maximum-test-execution-time-allowance 600 \
               test
+            local status=$?
+            local container
+            container=$(xcrun simctl get_app_container "$udid" com.oxfrost.posterior data 2>/dev/null || true)
+            if [ -n "$container" ] && [ -f "$container/Library/Application Support/Posterior/open.log" ]; then
+              cp "$container/Library/Application Support/Posterior/open.log" "build/open-$label.log" || true
+              echo "Copied open log for $label"
+            fi
+            return "$status"
           }
           capture iphone "iPhone 17 Pro Max"
+          iphone_status=$?
           capture ipad "iPad Pro 13-inch (M4)"
+          ipad_status=$?
+          echo "iphone=$iphone_status ipad=$ipad_status"
+          if [ "$iphone_status" -ne 0 ] || [ "$ipad_status" -ne 0 ]; then
+            exit 1
+          fi
 
       - name: Export screenshot attachments
         if: always()
@@ -96,4 +110,14 @@ jobs:
         with:
           name: posterior-app-store-screenshots
           path: build/attachments-*
+          if-no-files-found: warn
+
+      - name: Keep the screenshot diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: posterior-screenshot-diagnostics
+          path: |
+            build/open-*.log
+            build/Screens-*.xcresult
           if-no-files-found: warn

@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import WebKit
 
@@ -14,6 +15,9 @@ struct ReaderWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
+        #if DEBUG
+        OpenLog.stage("web.make.start")
+        #endif
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -30,11 +34,20 @@ struct ReaderWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = false
         webView.accessibilityIdentifier = "readerWebView"
         webView.accessibilityLabel = "Article"
+        #if DEBUG
+        OpenLog.stage("web.make.beforeLoad")
+        #endif
         context.coordinator.load(pageURL, requestID: requestID, in: webView, readAccessURL: readAccessURL)
+        #if DEBUG
+        OpenLog.stage("web.make.end")
+        #endif
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        #if DEBUG
+        OpenLog.stage("web.update")
+        #endif
         context.coordinator.onOpenURL = onOpenURL
         context.coordinator.onLoadFailed = onLoadFailed
         webView.scrollView.backgroundColor = UIColor(backgroundColor)
@@ -58,7 +71,13 @@ struct ReaderWebView: UIViewRepresentable {
         func load(_ pageURL: URL, requestID: UUID, in webView: WKWebView, readAccessURL: URL) {
             self.requestID = requestID
             self.loadedPageURL = pageURL
+            #if DEBUG
+            OpenLog.stage("web.load exists=\(FileManager.default.fileExists(atPath: pageURL.path))")
+            #endif
             webView.loadFileURL(pageURL, allowingReadAccessTo: readAccessURL)
+            #if DEBUG
+            OpenLog.stage("web.load.returned")
+            #endif
         }
 
         func webView(
@@ -97,6 +116,15 @@ struct ReaderWebView: UIViewRepresentable {
 
         func webView(
             _ webView: WKWebView,
+            didFinish navigation: WKNavigation!
+        ) {
+            #if DEBUG
+            OpenLog.stage("web.didFinish")
+            #endif
+        }
+
+        func webView(
+            _ webView: WKWebView,
             didFail navigation: WKNavigation!,
             withError error: Error
         ) {
@@ -120,6 +148,9 @@ struct ReaderWebView: UIViewRepresentable {
         private func report(_ error: Error) {
             if let urlError = error as? URLError, urlError.code == .cancelled { return }
             guard loadedPageURL != nil else { return }
+            #if DEBUG
+            OpenLog.stage("web.fail \(error.localizedDescription)")
+            #endif
             onLoadFailed()
         }
     }

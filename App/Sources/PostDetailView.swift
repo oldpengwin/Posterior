@@ -206,6 +206,9 @@ struct PostDetailView: View {
     }
 
     private func load() async {
+        #if DEBUG
+        OpenLog.stage("load.start \(postID)")
+        #endif
         if let previousPage = pageURL {
             do {
                 try await app.storage.removePage(at: previousPage)
@@ -225,6 +228,9 @@ struct PostDetailView: View {
 
         do {
             if let saved = savedArticle {
+                #if DEBUG
+                OpenLog.stage("load.saved")
+                #endif
                 if saved.kind == .post, saved.sourceForum != app.selectedForum {
                     await app.selectForum(saved.sourceForum)
                 }
@@ -232,10 +238,19 @@ struct PostDetailView: View {
                     for: saved,
                     forum: saved.kind == .epub ? app.selectedForum : nil
                 )
+                #if DEBUG
+                OpenLog.stage("load.saved.materialize.begin")
+                #endif
                 let page = try await app.storage.materializePage(for: stored)
+                #if DEBUG
+                OpenLog.stage("load.saved.materialize.end")
+                #endif
                 document = stored
                 pageURL = page
                 pageRequestID = UUID()
+                #if DEBUG
+                OpenLog.stage("load.saved.finish")
+                #endif
                 isLoading = false
                 return
             }
@@ -246,6 +261,9 @@ struct PostDetailView: View {
 
             let post: LWPost
             let rawHTML: String
+            #if DEBUG
+            OpenLog.stage("load.fetch.begin")
+            #endif
             if let initialPost, let html = initialPost.contents?.html {
                 post = initialPost
                 rawHTML = html
@@ -253,15 +271,29 @@ struct PostDetailView: View {
                 post = try await app.api.post(id: postID)
                 rawHTML = post.contents?.html ?? ""
             }
+            #if DEBUG
+            OpenLog.stage("load.fetch.end html=\(rawHTML.count)")
+            OpenLog.stage("load.sanitize.begin")
+            #endif
 
             let content = try await Task.detached(priority: .userInitiated) {
                 try HTMLProcessor.sanitizeAndExtract(rawHTML)
             }.value
+            #if DEBUG
+            OpenLog.stage("load.sanitize.end")
+            OpenLog.stage("load.materialize.begin")
+            #endif
             let readerDocument = ReaderDocument.post(post, content: content, forum: app.selectedForum)
             let page = try await app.storage.materializePage(for: readerDocument)
+            #if DEBUG
+            OpenLog.stage("load.materialize.end")
+            #endif
             document = readerDocument
             pageURL = page
             pageRequestID = UUID()
+            #if DEBUG
+            OpenLog.stage("load.state.set")
+            #endif
         } catch APIError.unauthorized {
             loadError = APIError.unauthorized.userMessage
         } catch let error as APIError {
@@ -275,6 +307,9 @@ struct PostDetailView: View {
         } catch {
             loadError = "Couldn’t open this post. Try again."
         }
+        #if DEBUG
+        OpenLog.stage("load.finish error=\(loadError ?? "none")")
+        #endif
         isLoading = false
     }
 
