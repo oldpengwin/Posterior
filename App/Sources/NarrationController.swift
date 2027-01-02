@@ -1108,7 +1108,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
 
     private func updateNowPlaying() {
         guard let script, !script.sentences.isEmpty, !title.isEmpty,
-              audioPlayer != nil || isSpeaking || isPaused || isBuffering || isFinished else {
+              audioPlayer != nil || isSpeaking || isPaused || isBuffering || isFinished || isPreparing else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
@@ -1117,7 +1117,9 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         let elapsed = isFinished
             ? duration
             : min(max(currentTime, 0), duration)
-        let rate: Double = isSpeaking ? 1 : 0
+        // Buffering toward a play intent is still a playing transport: the
+        // lock screen must not show a paused state while the first chunk renders.
+        let rate: Double = (isSpeaking || (isBuffering && wantsPlayback)) ? 1 : 0
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
