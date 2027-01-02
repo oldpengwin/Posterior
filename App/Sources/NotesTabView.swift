@@ -94,7 +94,10 @@ struct NotesTabView: View {
     }
 
     private var importContentTypes: [UTType] {
-        var types: [UTType] = [.markdown]
+        // UTType has no built-in `.markdown` member on every iOS SDK; resolve
+        // the Markdown UTIs from their extensions and keep plain text as the
+        // universal fallback. The importer still rejects non-.md extensions.
+        var types: [UTType] = [.plainText]
         for fileExtension in ["md", "markdown"] {
             if let type = UTType(filenameExtension: fileExtension), !types.contains(type) {
                 types.append(type)
