@@ -323,7 +323,7 @@ actor ForumAPI {
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(ForumAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
         if let token { request.setValue(token, forHTTPHeaderField: "loginToken") }
         request.httpBody = try encoder.encode(body)
 
@@ -470,7 +470,7 @@ actor ForumAPI {
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(ForumAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
         if attachToken, let token {
             request.setValue(token, forHTTPHeaderField: "loginToken")
         }
@@ -593,8 +593,6 @@ actor ForumAPI {
             return .server
         }
     }
-
-    private static let userAgent = "Posterior/0.1 (iOS; +https://github.com/oldpengwin/Posterior)"
 
     // MARK: - Queries
 

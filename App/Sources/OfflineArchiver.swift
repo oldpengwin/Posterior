@@ -170,7 +170,7 @@ actor OfflineArchiver {
             do {
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 25
-                request.setValue("Posterior/0.1 (iOS; +https://github.com/oldpengwin/Posterior)", forHTTPHeaderField: "User-Agent")
+                request.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse,
                       http.statusCode == 200,
