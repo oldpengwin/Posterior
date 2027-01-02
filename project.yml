@@ -79,6 +79,8 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: Tests
+        excludes:
+          - run-core-tests.py
     dependencies:
       - target: Posterior
       - package: ZIPFoundation
