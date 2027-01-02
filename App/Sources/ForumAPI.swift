@@ -187,6 +187,19 @@ actor ForumAPI {
         return payload.posts.results
     }
 
+    /// EA's GraphQL is behind a challenge that the browser bridge cannot
+    /// reliably clear. This public RSS document is not challenged and includes
+    /// the complete post HTML, so it is the durable EA feed path.
+    func eaForumRSSPosts() async throws -> [LWPost] {
+        guard forum == .eaForum else { return [] }
+        var request = URLRequest(url: baseURL.appendingPathComponent("feed.xml"))
+        request.timeoutInterval = 25
+        request.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await send(request)
+        try requireSuccessful(response: response, data: data)
+        return try EAForumRSS.posts(from: data)
+    }
+
     func userPosts(userID: String, limit: Int, offset: Int) async throws -> [LWPost] {
         struct Variables: Encodable {
             let userId: String

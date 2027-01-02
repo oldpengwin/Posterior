@@ -57,6 +57,10 @@ struct SourceSwitcherBar: View {
             .accessibilityIdentifier("forumMenu")
             .accessibilityLabel("Forum: \(app.selectedForum.title)")
             .fixedSize()
+            // A SwiftUI Menu can keep its label control from the previous
+            // source until the next presentation. Give it a new identity with
+            // the selection so the visible brand is never one tap behind.
+            .id(app.selectedForum)
 
             Spacer(minLength: 0)
         }

@@ -57,24 +57,44 @@ final class FeedStore {
         }
 
         do {
-            let fetched = try await api.posts(view: requestedMode.apiView, limit: limit, offset: 0)
+            let fetched: [LWPost]
+            let usedRSS: Bool
+            if requestForum == .eaForum,
+               let rss = try? await api.eaForumRSSPosts(),
+               !rss.isEmpty {
+                // The EA GraphQL endpoint is protected by a Vercel challenge
+                // that even the browser-context bridge cannot reliably clear.
+                // Its public RSS document is not challenged and carries the
+                // full post HTML, so use it as the EA feed source.
+                fetched = rss
+                usedRSS = true
+            } else {
+                fetched = try await api.posts(view: requestedMode.apiView, limit: limit, offset: 0)
+                usedRSS = false
+            }
             guard currentGeneration == generation, mode == requestedMode, forum == requestForum else { return }
             var results = fetched.filter { $0.draft != true }
             let now = Date()
-            switch requestedMode {
-            case .recommended:
-                results = HotRanking.ranked(
-                    results,
-                    now: now,
-                    baseScore: { $0.baseScore ?? 0 },
-                    postedAt: { $0.postedAt ?? .distantPast },
-                    frontpageDate: { $0.frontpageDate },
-                    curatedDate: { $0.curatedDate }
-                )
-            case .recent:
+            if requestForum == .eaForum, usedRSS {
+                // RSS is a recent feed, not a scored frontpage. Keep its order.
                 results.sort { ($0.postedAt ?? .distantPast) > ($1.postedAt ?? .distantPast) }
-            case .top:
-                results.sort { ($0.baseScore ?? 0) > ($1.baseScore ?? 0) }
+                errorMessage = "Showing the EA Forum’s public recent feed."
+            } else {
+                switch requestedMode {
+                case .recommended:
+                    results = HotRanking.ranked(
+                        results,
+                        now: now,
+                        baseScore: { $0.baseScore ?? 0 },
+                        postedAt: { $0.postedAt ?? .distantPast },
+                        frontpageDate: { $0.frontpageDate },
+                        curatedDate: { $0.curatedDate }
+                    )
+                case .recent:
+                    results.sort { ($0.postedAt ?? .distantPast) > ($1.postedAt ?? .distantPast) }
+                case .top:
+                    results.sort { ($0.baseScore ?? 0) > ($1.baseScore ?? 0) }
+                }
             }
             posts = results
             hasLoaded = true
