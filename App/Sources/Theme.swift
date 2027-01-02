@@ -72,38 +72,82 @@ extension Color {
     static let lwHighlight = Color(uiColor: .lwHighlight)
 }
 
+/// The app's own typography switch. The reader HTML has the same switch in
+/// its CSS; this covers SwiftUI reading surfaces (feed titles, narration,
+/// notes and settings previews) with the official OpenDyslexic faces.
+enum AppTypography {
+    static let dyslexiaDefaultsKey = "settings.dyslexiaMode"
+
+    static var dyslexiaEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: dyslexiaDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: dyslexiaDefaultsKey) }
+    }
+
+    static func size(for style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: return 34
+        case .title: return 28
+        case .title2: return 22
+        case .title3: return 20
+        case .headline: return 17
+        case .subheadline: return 15
+        case .body: return 17
+        case .callout: return 16
+        case .footnote: return 13
+        case .caption: return 12
+        case .caption2: return 11
+        @unknown default: return 17
+        }
+    }
+
+    static func dyslexic(_ size: CGFloat, relativeTo style: Font.TextStyle, bold: Bool) -> Font {
+        .custom(bold ? "OpenDyslexic-Bold" : "OpenDyslexic-Regular", size: size, relativeTo: style)
+    }
+
+    /// Long-form reading text. The serif is the readable default; OpenDyslexic
+    /// replaces it when the reader has asked for it.
+    static func reading(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        if dyslexiaEnabled {
+            let bold = weight == .bold || weight == .semibold
+            return .custom(bold ? "OpenDyslexic-Bold" : "OpenDyslexic-Regular", size: size)
+        }
+        return .system(size: size, design: .serif, weight: weight)
+    }
+}
+
 extension Font {
     static func lwSerif(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
-        .system(style, design: .serif, weight: weight)
+        if AppTypography.dyslexiaEnabled {
+            let bold = weight == .bold || weight == .semibold
+            return AppTypography.dyslexic(AppTypography.size(for: style), relativeTo: style, bold: bold)
+        }
+        return .system(style, design: .serif, weight: weight)
     }
 
     /// ET Book is LessWrong's header face. It is used for display moments
     /// (wordmark, feed titles, article headings, focus word), while New York
     /// carries long-form body text.
     static func lwDisplay(_ style: Font.TextStyle, bold: Bool = false) -> Font {
-        let size: CGFloat
-        switch style {
-        case .largeTitle: size = 34
-        case .title: size = 28
-        case .title2: size = 22
-        case .title3: size = 20
-        case .headline: size = 17
-        case .subheadline: size = 15
-        case .body: size = 17
-        case .callout: size = 16
-        case .footnote: size = 13
-        case .caption: size = 12
-        case .caption2: size = 11
-        @unknown default: size = 17
+        let size = AppTypography.size(for: style)
+        if AppTypography.dyslexiaEnabled {
+            return AppTypography.dyslexic(size, relativeTo: style, bold: bold)
         }
         return .custom(bold ? "ETBembo-BoldLF" : "ETBembo-RomanLF", size: size, relativeTo: style)
     }
 
     static func lwDisplay(size: CGFloat, relativeTo style: Font.TextStyle = .largeTitle, bold: Bool = false) -> Font {
-        .custom(bold ? "ETBembo-BoldLF" : "ETBembo-RomanLF", size: size, relativeTo: style)
+        if AppTypography.dyslexiaEnabled {
+            return AppTypography.dyslexic(size, relativeTo: style, bold: bold)
+        }
+        return .custom(bold ? "ETBembo-BoldLF" : "ETBembo-RomanLF", size: size, relativeTo: style)
     }
 
-    static let lwWordmark = Font.custom("ETBembo-RomanLF", size: 23, relativeTo: .title2)
+    static var lwWordmark: Font {
+        if AppTypography.dyslexiaEnabled {
+            return AppTypography.dyslexic(23, relativeTo: .title2, bold: false)
+        }
+        return Font.custom("ETBembo-RomanLF", size: 23, relativeTo: .title2)
+    }
 }
 
 extension View {

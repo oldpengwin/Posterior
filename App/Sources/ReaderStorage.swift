@@ -113,7 +113,14 @@ actor ReaderStorage {
 
         let fonts = assetsRoot.appendingPathComponent("fonts", isDirectory: true)
         try fileManager.createDirectory(at: fonts, withIntermediateDirectories: true)
-        for name in ["ETBook-Roman.ttf", "ETBook-Bold.ttf"] {
+        for name in [
+            "ETBook-Roman.ttf",
+            "ETBook-Bold.ttf",
+            "OpenDyslexic-Regular.otf",
+            "OpenDyslexic-Bold.otf",
+            "OpenDyslexic-Italic.otf",
+            "OpenDyslexic-BoldItalic.otf",
+        ] {
             guard let font = Bundle.main.url(forResource: name, withExtension: nil) else {
                 throw ReaderStorageError.missingReaderAssets
             }

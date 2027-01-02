@@ -1,4 +1,4 @@
-import PosteriorCore
+﻿import PosteriorCore
 import SwiftUI
 
 struct NarrationView: View {
@@ -138,7 +138,7 @@ struct NarrationView: View {
         if narration.isPreparing {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("Preparing narration…")
+                Text("Preparing narrationâ€¦")
                     .font(.subheadline)
                     .foregroundStyle(narration.forum.theme.textSecondary)
             }
@@ -193,7 +193,7 @@ struct NarrationView: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.mini)
-                    Text("Preparing this chapter…")
+                    Text("Preparing this chapterâ€¦")
                         .font(.caption2)
                         .foregroundStyle(theme.textSecondary)
                     Spacer()
@@ -352,7 +352,7 @@ struct NarrationView: View {
     }
 
     private func speedLabel(_ speed: Double) -> String {
-        String(format: "%.2g×", speed)
+        String(format: "%.2gÃ—", speed)
     }
 }
 
@@ -556,7 +556,7 @@ private struct NarrationChapterSheet: View {
                     ForEach(narration.chapters) { chapter in
                         chapterRow(
                             title: chapter.title,
-                            detail: "Chapter \(chapter.id + 1) · \(narrationDurationText(narration.duration(ofChapter: chapter)))",
+                            detail: "Chapter \(chapter.id + 1) Â· \(narrationDurationText(narration.duration(ofChapter: chapter)))",
                             isCurrent: narration.currentChapterIndex == chapter.id,
                             action: {
                                 narration.playChapter(chapter.id)
@@ -581,7 +581,7 @@ private struct NarrationChapterSheet: View {
     private var summary: String {
         let count = narration.chapters.count
         let total = narrationDurationText(narration.totalDuration)
-        return "\(count) chapter\(count == 1 ? "" : "s") · \(total) total"
+        return "\(count) chapter\(count == 1 ? "" : "s") Â· \(total) total"
     }
 
     private var hasLead: Bool {
@@ -787,7 +787,7 @@ private struct NarrationParagraphText: View {
 
     var body: some View {
         Text(attributedText)
-            .font(.system(size: fontSize, design: .serif))
+            .font(AppTypography.reading(size: fontSize))
             .foregroundStyle(theme.textPrimary)
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
@@ -813,7 +813,7 @@ private struct NarrationFocusView: View {
         VStack {
             Spacer()
             Text(attributedWord)
-                .font(theme.serifHeadings ? .lwDisplay(size: size) : .system(size: size, weight: .bold))
+                .font(theme.serifHeadings ? .lwDisplay(size: size) : AppTypography.reading(size: size, weight: .bold))
                 .foregroundStyle(theme.textPrimary)
                 .minimumScaleFactor(0.32)
                 .lineLimit(1)
@@ -826,7 +826,7 @@ private struct NarrationFocusView: View {
     }
 
     private var attributedWord: AttributedString {
-        guard let word, !word.isEmpty else { return AttributedString("…") }
+        guard let word, !word.isEmpty else { return AttributedString("â€¦") }
         let characters = Array(word)
         let focus = min(RSVP.optimalRecognitionOffset(for: word), max(0, characters.count - 1))
         var result = AttributedString(String(characters[..<focus]))
@@ -857,20 +857,20 @@ private struct NarrationCaptionsView: View {
                 if let current {
                     Text(attributedCurrent(current))
                         .font(theme.serifHeadings
-                            ? .system(size: currentSize, weight: .semibold, design: .serif)
+                            ? AppTypography.reading(size: currentSize, weight: .semibold)
                             : .system(size: currentSize, weight: .bold))
                         .foregroundStyle(theme.textPrimary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24)
                 } else {
-                    Text("Waiting for narration…")
-                        .font(.system(size: nextSize, design: .serif))
+                    Text("Waiting for narrationâ€¦")
+                        .font(AppTypography.reading(size: nextSize))
                         .foregroundStyle(theme.textSecondary)
                 }
                 if let next, !next.isEmpty {
                     Text(next)
-                        .font(.system(size: nextSize, design: .serif))
+                        .font(AppTypography.reading(size: nextSize))
                         .foregroundStyle(theme.textSecondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -912,3 +912,4 @@ private func narrationDurationText(_ seconds: TimeInterval) -> String {
     }
     return String(format: "%d:%02d", minutes, remainder)
 }
+

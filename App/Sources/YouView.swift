@@ -135,16 +135,43 @@ struct YouView: View {
                         .accessibilityLabel("Reading text size")
                         .accessibilityValue("\(Int(settings.readerFontSize)) points")
                     Text("Reading shapes attention. Make the type comfortable for you.")
-                        .font(.system(size: settings.readerFontSize, design: .serif))
+                        .font(settings.dyslexiaMode
+                            ? .custom("OpenDyslexic-Regular", size: settings.readerFontSize)
+                            : .system(size: settings.readerFontSize, design: .serif))
+                        .lineSpacing(max(0, (settings.readerLineSpacing - 1.65) * settings.readerFontSize))
                         .foregroundStyle(Color.lwTextPrimary)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 4)
+
+                Toggle("Dyslexia mode", isOn: $settings.dyslexiaMode)
+                    .tint(app.selectedForum.theme.primary)
+                    .accessibilityHint("Uses the OpenDyslexic typeface for reading")
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Line spacing")
+                        Spacer()
+                        Text(String(format: "%.2g×", settings.readerLineSpacing))
+                            .foregroundStyle(Color.lwTextSecondary)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $settings.readerLineSpacing, in: 1.3...2.3, step: 0.05)
+                        .tint(app.selectedForum.theme.primary)
+                        .accessibilityLabel("Line spacing")
+                        .accessibilityValue(String(format: "%.2g times", settings.readerLineSpacing))
+                }
+                .padding(.vertical, 4)
+
+                Toggle("Focus line", isOn: $settings.focusLineEnabled)
+                    .tint(app.selectedForum.theme.primary)
+                    .accessibilityHint("Dims everything except one line of the article")
+
             } header: {
                 Text("Reading")
             } footer: {
-                Text("Applies to articles, comments, and the narration text.")
+                Text("Applies to articles, comments, narration, and notes. Dyslexia mode uses OpenDyslexic; line spacing and the focus line shape the reading view.")
             }
             .listRowBackground(Color.lwPaper)
 

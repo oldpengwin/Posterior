@@ -41,6 +41,21 @@ final class SettingsStore {
         didSet { defaults.set(readerFontSize, forKey: Keys.readerFontSize) }
     }
 
+    var readerLineSpacing: Double {
+        didSet { defaults.set(readerLineSpacing, forKey: Keys.readerLineSpacing) }
+    }
+
+    var dyslexiaMode: Bool {
+        didSet {
+            defaults.set(dyslexiaMode, forKey: Keys.dyslexiaMode)
+            AppTypography.dyslexiaEnabled = dyslexiaMode
+        }
+    }
+
+    var focusLineEnabled: Bool {
+        didSet { defaults.set(focusLineEnabled, forKey: Keys.focusLineEnabled) }
+    }
+
     var speechVoiceIdentifier: String? {
         didSet {
             if let speechVoiceIdentifier {
@@ -82,6 +97,11 @@ final class SettingsStore {
         self.appearance = Appearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         self.rsvpWPM = min(max(defaults.object(forKey: Keys.rsvpWPM) as? Int ?? 300, 150), 900)
         self.readerFontSize = min(max(defaults.object(forKey: Keys.readerFontSize) as? Double ?? 19, 15), 26)
+        self.readerLineSpacing = min(max(defaults.object(forKey: Keys.readerLineSpacing) as? Double ?? 1.65, 1.3), 2.3)
+        let dyslexiaMode = defaults.bool(forKey: Keys.dyslexiaMode)
+        self.dyslexiaMode = dyslexiaMode
+        self.focusLineEnabled = defaults.bool(forKey: Keys.focusLineEnabled)
+        AppTypography.dyslexiaEnabled = dyslexiaMode
         self.speechVoiceIdentifier = defaults.string(forKey: Keys.speechVoiceIdentifier)
         self.speechSpeed = min(max(defaults.object(forKey: Keys.speechSpeed) as? Double ?? 1.0, 0.5), 2.0)
         self.speechPitch = min(max(defaults.object(forKey: Keys.speechPitch) as? Double ?? 1.0, 0.85), 1.15)
@@ -94,6 +114,9 @@ final class SettingsStore {
         static let appearance = "settings.appearance"
         static let rsvpWPM = "settings.rsvpWPM"
         static let readerFontSize = "settings.readerFontSize"
+        static let readerLineSpacing = "settings.readerLineSpacing"
+        static let dyslexiaMode = "settings.dyslexiaMode"
+        static let focusLineEnabled = "settings.focusLineEnabled"
         static let speechVoiceIdentifier = "settings.speechVoiceIdentifier"
         static let speechSpeed = "settings.speechSpeed"
         static let speechPitch = "settings.speechPitch"
