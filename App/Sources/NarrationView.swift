@@ -144,9 +144,10 @@ struct NarrationView: View {
                         narration.mode = .captions
                     } else {
                         let target = scrubTime ?? narration.currentTime
+                        let atEnd = target >= narration.totalDuration - 0.05
                         scrubTime = nil
                         narration.seek(seconds: target)
-                        if wasPlayingBeforeScrub {
+                        if wasPlayingBeforeScrub, !atEnd {
                             narration.play()
                         }
                     }

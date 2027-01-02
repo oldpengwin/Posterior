@@ -161,6 +161,9 @@ struct PostDetailView: View {
         .task(id: postID) {
             await load()
         }
+        .onChange(of: app.currentUser?.id) { _, _ in
+            resetVoteForAccountChange()
+        }
         .onDisappear {
             if let pageURL {
                 Task { @MainActor in
@@ -399,15 +402,34 @@ struct PostDetailView: View {
               let expected = postVote,
               let id = document?.id else { return }
         Task {
-            do {
-                let fresh = try await app.api.postVoteState(id: id)
-                guard document?.id == id, postVote == expected else { return }
-                postVote = fresh
-            } catch {
-                #if DEBUG
-                OpenLog.stage("vote.refresh.failed \(postID)")
-                #endif
-            }
+            await applyFreshVoteState(id: id, expected: expected)
+        }
+    }
+
+    /// Account switches can happen while a post stays in the navigation stack.
+    /// Drop the previous account's active arrow before asking the server for the
+    /// new account's state, and disable votes until that answer lands.
+    private func resetVoteForAccountChange() {
+        guard let current = postVote else { return }
+        let cleared = PostVoteState(score: current.score, currentUserVote: nil)
+        postVote = cleared
+        guard app.isSignedIn, document?.kind == .post, let id = document?.id else { return }
+        isVoting = true
+        Task {
+            defer { isVoting = false }
+            await applyFreshVoteState(id: id, expected: cleared)
+        }
+    }
+
+    private func applyFreshVoteState(id: String, expected: PostVoteState) async {
+        do {
+            let fresh = try await app.api.postVoteState(id: id)
+            guard document?.id == id, postVote == expected else { return }
+            postVote = fresh
+        } catch {
+            #if DEBUG
+            OpenLog.stage("vote.refresh.failed \(postID)")
+            #endif
         }
     }
 

@@ -6,6 +6,10 @@ struct RenderedNarration: Sendable {
     let duration: TimeInterval
 }
 
+enum NarrationRenderError: Error, Equatable {
+    case timedOut
+}
+
 /// Renders the whole article narration to a local PCM file. Live
 /// `AVSpeechSynthesizer` speech does not make the app the system Now Playing
 /// app, so the Lock Screen and Control Center can lose the controls. Playing a
@@ -15,7 +19,8 @@ enum NarrationAudioRenderer {
         text: String,
         voiceIdentifier: String?,
         speed: Double,
-        pitch: Double
+        pitch: Double,
+        timeout: Duration = .seconds(300)
     ) async throws -> RenderedNarration {
         let run = NarrationRenderRun(
             text: text,
@@ -24,8 +29,22 @@ enum NarrationAudioRenderer {
             pitch: pitch
         )
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                run.start(resuming: continuation)
+            try await withThrowingTaskGroup(of: RenderedNarration.self) { group in
+                group.addTask {
+                    try await withCheckedThrowingContinuation { continuation in
+                        run.start(resuming: continuation)
+                    }
+                }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    run.cancel()
+                    throw NarrationRenderError.timedOut
+                }
+                defer { group.cancelAll() }
+                guard let result = try await group.next() else {
+                    throw NarrationRenderError.timedOut
+                }
+                return result
             }
         } onCancel: {
             run.cancel()

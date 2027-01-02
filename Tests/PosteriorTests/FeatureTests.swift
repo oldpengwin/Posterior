@@ -52,6 +52,26 @@ final class NarrationTimelineTests: XCTestCase {
     }
 }
 
+final class NarrationRenderTimeoutTests: XCTestCase {
+    func testStalledRenderTimesOutAndReturns() async {
+        let text = String(repeating: "This is a sentence for the renderer. ", count: 400)
+        do {
+            _ = try await NarrationAudioRenderer.render(
+                text: text,
+                voiceIdentifier: nil,
+                speed: 1,
+                pitch: 1,
+                timeout: .milliseconds(1)
+            )
+            XCTFail("expected the render timeout")
+        } catch NarrationRenderError.timedOut {
+            // expected
+        } catch {
+            XCTFail("expected timeout, got \(error)")
+        }
+    }
+}
+
 final class ReaderNavigationGateTests: XCTestCase {
     func testLateCallbackFromReplacedNavigationIsIgnored() {
         let first = NSObject()

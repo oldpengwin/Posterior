@@ -539,7 +539,12 @@ actor ForumAPI {
         }
         request.httpBody = try encoder.encode(GraphQLBody(query: query, variables: variables))
 
-        let (data, response) = try await send(request)
+        var (data, response) = try await send(request)
+        if response.statusCode == 429, forum == .eaForum {
+            var retry = request
+            retry.setValue(AppUserAgent.browserFallback, forHTTPHeaderField: "User-Agent")
+            (data, response) = try await send(retry)
+        }
         let envelope = try decodeGraphQL(Payload.self, statusCode: response.statusCode, data: data)
         if let errors = envelope.errors, !errors.isEmpty {
             throw ForumAPI.map(errors: errors)

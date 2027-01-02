@@ -54,6 +54,8 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var shouldPlayWhenReady = false
+    @ObservationIgnored private var pendingPaused = false
+    @ObservationIgnored private var pendingFinished = false
     @ObservationIgnored private var pendingResume: PendingResume?
     @ObservationIgnored private var renderedVoiceIdentifier: String?
     @ObservationIgnored private var renderedSpeed: Double?
@@ -148,13 +150,17 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         isSpeaking = false
         errorMessage = nil
         pendingResume = nil
+        pendingPaused = !startPlaying
+        pendingFinished = false
         shouldPlayWhenReady = startPlaying
         startRender(voice: settings.speechVoiceIdentifier, speed: settings.speechSpeed, pitch: settings.speechPitch, text: scriptText(nextScript))
     }
 
     func play() {
         guard let audioPlayer else {
-            if !isPreparing {
+            if isPreparing {
+                shouldPlayWhenReady = true
+            } else {
                 errorMessage = "Narration is not ready yet."
             }
             return
@@ -188,6 +194,7 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         isSpeaking = false
         isPaused = true
         stopProgressTask()
+        releaseDuckingWhilePaused()
         refreshFromPlayer()
         updateNowPlaying()
     }
@@ -234,6 +241,12 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
     func seek(seconds: TimeInterval) {
         guard let audioPlayer, totalDuration > 0 else { return }
         let target = min(max(seconds, 0), totalDuration)
+        if target >= totalDuration - 0.05 {
+            audioPlayer.currentTime = totalDuration
+            updateTimeline(at: totalDuration)
+            finishPlayback()
+            return
+        }
         audioPlayer.currentTime = target
         isFinished = false
         currentTime = target
@@ -269,6 +282,8 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
 
         guard audioPlayer != nil else {
             if !isPreparing {
+                pendingPaused = false
+                pendingFinished = false
                 shouldPlayWhenReady = false
                 startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
             }
@@ -280,9 +295,13 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             || renderedPitch != pitch else { return }
 
         let wasPlaying = isSpeaking
+        let wasPaused = isPaused
+        let wasFinished = isFinished
         let resume = currentResume()
         stopCurrentAudio(keepScript: true)
         pendingResume = resume
+        pendingPaused = wasPaused
+        pendingFinished = wasFinished
         shouldPlayWhenReady = wasPlaying
         startRender(voice: voice, speed: speed, pitch: pitch, text: scriptText(script))
     }
@@ -364,8 +383,12 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             renderingPitch = nil
             isPreparing = false
             isSpeaking = false
-            isPaused = false
-            isFinished = false
+            isPaused = pendingPaused
+            isFinished = pendingFinished
+            let shouldPlay = shouldPlayWhenReady
+            shouldPlayWhenReady = false
+            pendingPaused = false
+            pendingFinished = false
             totalDuration = player.duration
             timeline = script.map {
                 NarrationTimeline.build(script: $0, duration: player.duration)
@@ -373,10 +396,15 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             currentTime = 0
             progress = 0
             applyResumeIfNeeded()
-            if shouldPlayWhenReady {
-                shouldPlayWhenReady = false
+            if shouldPlay {
                 play()
             } else {
+                if isFinished {
+                    currentTime = totalDuration
+                    progress = 1
+                    currentWordRange = nil
+                    currentWordText = nil
+                }
                 updateNowPlaying()
             }
         } catch {
@@ -393,6 +421,8 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         renderingSpeed = nil
         renderingPitch = nil
         shouldPlayWhenReady = false
+        pendingPaused = false
+        pendingFinished = false
         errorMessage = "Narration could not be prepared. Try again."
         updateNowPlaying()
     }
@@ -467,7 +497,10 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         progressTask = nil
         isPreparing = false
         shouldPlayWhenReady = false
+        pendingPaused = false
+        pendingFinished = false
         pendingResume = nil
+        resumeAfterInterruption = false
         renderingVoiceIdentifier = nil
         renderingSpeed = nil
         renderingPitch = nil
@@ -560,6 +593,17 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    private func releaseDuckingWhilePaused() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+            try session.setActive(true)
+        } catch {
+            // The paused audio is still controlled by Now Playing; a failed
+            // category change must not stop the user from resuming.
+        }
+    }
+
     private func observeInterruptions() {
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -585,8 +629,9 @@ final class NarrationController: NSObject, AVAudioPlayerDelegate {
             if isSpeaking { pause() }
         case .ended:
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
-            if options.contains(.shouldResume), resumeAfterInterruption {
-                resumeAfterInterruption = false
+            let shouldResume = resumeAfterInterruption
+            resumeAfterInterruption = false
+            if options.contains(.shouldResume), shouldResume, isPaused, audioPlayer != nil {
                 play()
             }
         @unknown default:
